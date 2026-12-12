@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -110,7 +111,12 @@ fun FollowedRail(
         // user with hundreds of live/offline follows no longer measures+composes them all at
         // once when the rail or the Offline section expands. Bounded height comes from the
         // parent's Modifier.weight(1f), so this is a safe virtualization swap.
-        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 7.dp)) {
+        // Keep the focus outline inside the scrollable viewport, including at the list ends.
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(horizontal = 7.dp, vertical = FocusRingOutset + 1.dp),
+            verticalArrangement = Arrangement.spacedBy(FocusRingOutset + 1.dp),
+        ) {
             val noData = state.live.isEmpty() && state.offline.isEmpty()
             when {
                 // Distinguish first-load-in-flight and load-failure from a genuinely

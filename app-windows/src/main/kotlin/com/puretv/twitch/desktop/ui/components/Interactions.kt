@@ -64,6 +64,8 @@ fun Modifier.hoverLift(
 /** Desktop-only premium cue: show the hand cursor over a clickable. */
 fun Modifier.handCursor(): Modifier = pointerHoverIcon(PointerIcon.Hand)
 
+internal val FocusRingOutset = 3.dp
+
 /**
  * Animated accent focus ring, offset just outside the bounds. Drive [focused] from
  * `interaction.collectIsFocusedAsState()` so keyboard users always see focus.
@@ -80,7 +82,7 @@ fun Modifier.focusRing(
     drawWithContent {
         drawContent()
         if (alpha > 0f) {
-            val inset = (-3).dp.toPx()
+            val inset = -FocusRingOutset.toPx()
             val stroke = width.toPx()
             drawRoundRect(
                 color = ringColor.copy(alpha = alpha),
