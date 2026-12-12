@@ -496,25 +496,26 @@ private fun VodTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(72.dp)
+            .height(43.dp)
             .clip(PureTvTheme.shapes.mdShape)
             .background(if (floating) Color.Transparent else c.surfaceContainer)
-            .padding(start = if (mode == PlayerMode.DEFAULT) 8.dp else 20.dp, end = 12.dp),
+            .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         if (mode == PlayerMode.DEFAULT) {
             ExpressiveIconButton(
                 icon = ExpressiveIcons.Back,
                 contentDescription = "Back",
                 onClick = onBack,
-                boxSize = 48.dp,
+                boxSize = 30.dp,
+                iconSize = 17.dp,
             )
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 title,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
                 color = c.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -522,7 +523,7 @@ private fun VodTopBar(
             if (channelLogin.isNotBlank()) {
                 Text(
                     channelLogin,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = c.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -533,34 +534,39 @@ private fun VodTopBar(
             icon = ExpressiveIcons.Grid,
             contentDescription = "Add to multi-stream",
             onClick = onAddToMulti,
-            boxSize = 48.dp,
+            boxSize = 30.dp,
+            iconSize = 17.dp,
         )
         ExpressiveIconButton(
             icon = ExpressiveIcons.OpenInNew,
             contentDescription = "Pop out into its own window",
             onClick = onPopOut,
-            boxSize = 48.dp,
+            boxSize = 30.dp,
+            iconSize = 17.dp,
         )
         ExpressiveIconButton(
             icon = ExpressiveIcons.Chat,
             contentDescription = "Toggle chat",
             onClick = onToggleChat,
             style = if (isChatOpen) ExpressiveButtonStyle.Tonal else ExpressiveButtonStyle.Text,
-            boxSize = 48.dp,
+            boxSize = 30.dp,
+            iconSize = 17.dp,
         )
         ExpressiveIconButton(
             icon = ExpressiveIcons.AspectRatio,
             contentDescription = "Theater mode",
             onClick = onToggleTheater,
             style = if (mode == PlayerMode.THEATER) ExpressiveButtonStyle.Tonal else ExpressiveButtonStyle.Text,
-            boxSize = 48.dp,
+            boxSize = 30.dp,
+            iconSize = 17.dp,
         )
         ExpressiveIconButton(
             icon = if (mode == PlayerMode.FULLSCREEN) ExpressiveIcons.FullscreenExit else ExpressiveIcons.Fullscreen,
             contentDescription = "Fullscreen",
             onClick = onToggleFullscreen,
             style = if (mode == PlayerMode.FULLSCREEN) ExpressiveButtonStyle.Tonal else ExpressiveButtonStyle.Text,
-            boxSize = 48.dp,
+            boxSize = 30.dp,
+            iconSize = 17.dp,
         )
     }
 }

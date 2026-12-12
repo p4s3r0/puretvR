@@ -474,10 +474,10 @@ private fun MultiChatColumn(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
+                .height(43.dp)
                 .clip(PureTvTheme.shapes.mdShape)
                 .background(c.surfaceContainer)
-                .padding(start = 20.dp, end = 8.dp),
+                .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -495,8 +495,8 @@ private fun MultiChatColumn(
                 icon = ExpressiveIcons.Close,
                 contentDescription = "Close chat",
                 onClick = onClose,
-                boxSize = 48.dp,
-                iconSize = 22.dp,
+                boxSize = 30.dp,
+                iconSize = 17.dp,
             )
         }
         Box(
@@ -765,10 +765,10 @@ private fun MultiTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(43.dp)
             .clip(PureTvTheme.shapes.mdShape)
             .background(c.surfaceContainer)
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -776,8 +776,8 @@ private fun MultiTopBar(
             icon = ExpressiveIcons.Back,
             contentDescription = "Back",
             onClick = onBack,
-            boxSize = 48.dp,
-            iconSize = 24.dp,
+            boxSize = 30.dp,
+            iconSize = 17.dp,
         )
         Column(modifier = Modifier.weight(1f)) {
             Text("Multi-stream", style = MaterialTheme.typography.titleLarge, color = c.onSurface, maxLines = 1)
@@ -831,8 +831,8 @@ private fun MultiTopBar(
             icon = ExpressiveIcons.Chat,
             contentDescription = if (chatOpen) "Hide chat" else "Show chat",
             onClick = onToggleChat,
-            boxSize = 48.dp,
-            iconSize = 24.dp,
+            boxSize = 30.dp,
+            iconSize = 17.dp,
             tint = if (chatOpen) c.primary else c.onSurfaceVariant,
         )
     }

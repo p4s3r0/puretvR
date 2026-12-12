@@ -251,7 +251,6 @@ fun <T> SegmentedControl(
     label = label,
     onSelect = onSelect,
     modifier = modifier,
-    height = 40.dp,
 )
 
 // ── Ad-block pill ────────────────────────────────────────────────────────────────
@@ -263,7 +262,7 @@ fun <T> SegmentedControl(
  * state that carries colour.
  */
 @Composable
-fun AdBlockPill(status: AdBlockStatus, modifier: Modifier = Modifier) {
+fun AdBlockPill(status: AdBlockStatus, modifier: Modifier = Modifier, height: Dp = 24.dp) {
     val c = PureTvTheme.colors
     val label = when (status) {
         AdBlockStatus.AD_BLOCKED -> "ADS BLOCKED"
@@ -275,18 +274,18 @@ fun AdBlockPill(status: AdBlockStatus, modifier: Modifier = Modifier) {
     val active = status == AdBlockStatus.AD_BLOCKED || status == AdBlockStatus.AD_FILTERED
 
     if (active) {
-        ShieldPill(label, modifier = modifier, height = 36.dp)
+        ShieldPill(label, modifier = modifier, height = height)
     } else {
         Row(
             modifier
-                .height(36.dp)
+                .height(height)
                 .clip(PureTvTheme.shapes.pillShape)
-                .border(1.5.dp, c.outlineVariant, PureTvTheme.shapes.pillShape)
-                .padding(horizontal = 14.dp),
+                .border(1.dp, c.outlineVariant, PureTvTheme.shapes.pillShape)
+                .padding(horizontal = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Icon(ExpressiveIcons.Shield, contentDescription = null, tint = c.onSurfaceVariant, modifier = Modifier.size(16.dp))
+            Icon(ExpressiveIcons.Shield, contentDescription = null, tint = c.onSurfaceVariant, modifier = Modifier.size(height * 0.5f))
             Text(label, style = PureTvType.badge, color = c.onSurfaceVariant, maxLines = 1)
         }
     }

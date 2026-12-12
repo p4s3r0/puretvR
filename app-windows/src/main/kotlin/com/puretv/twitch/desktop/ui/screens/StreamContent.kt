@@ -2,8 +2,6 @@ package com.puretv.twitch.desktop.ui.screens
 
 import com.puretv.twitch.desktop.platform.AppRestart
 import com.puretv.twitch.desktop.player.DesktopPlayerProvider
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -155,6 +153,7 @@ import com.puretv.twitch.desktop.ui.components.ExpressiveButton
 import com.puretv.twitch.desktop.ui.components.ExpressiveButtonSize
 import com.puretv.twitch.desktop.ui.components.ExpressiveButtonStyle
 import com.puretv.twitch.desktop.ui.components.PlayerIconButton
+import com.puretv.twitch.desktop.ui.components.SegmentedToggle
 import com.puretv.twitch.desktop.ui.components.ExpressiveIconButton
 import com.puretv.twitch.desktop.ui.components.AlertBell
 import com.puretv.twitch.desktop.ui.components.rememberAlertBell
@@ -979,99 +978,65 @@ private fun TopBar(
     floating: Boolean = false,
 ) {
     val c = PureTvTheme.colors
-    // The buttons are measured before the name takes what is left, so in a narrow bar (the
-    // default 1280x720 window with chat open) the name was squeezed to one letter. A narrow
-    // bar drops the labels of its two widest buttons instead; their names stay for screen
-    // readers.
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-    val compactMulti = maxWidth < TOP_BAR_FULL_WIDTH
-    val compactFollow = maxWidth < TOP_BAR_COMPACT_WIDTH
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(56.dp)
-            .clip(RoundedCornerShape(radius))
-            .background(if (floating) Color.Transparent else c.surfaceContainer)
-            .padding(start = if (floating) 16.dp else 8.dp, end = if (floating) 16.dp else 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (mode == PlayerMode.DEFAULT) {
-            ExpressiveIconButton(
-                icon = ExpressiveIcons.Back,
-                contentDescription = "Back",
-                onClick = onBack,
-                boxSize = 48.dp,
-                iconSize = 24.dp,
-            )
-        }
-        Avatar(displayName = channelName, imageUrl = avatarUrl, size = 44)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                channelName,
-                style = MaterialTheme.typography.titleLarge,
-                color = c.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (streamInfo != null) {
-                // One line that ellipsizes as a whole: as two texts, a narrow bar cut the
-                // category short and pushed the viewer count out of the bar.
-                val game = streamInfo.gameName.takeIf { it.isNotBlank() } ?: "No category"
-                val countStyle = PureTvType.data.toSpanStyle()
+        val compact = maxWidth < 560.dp
+        Row(
+            modifier = Modifier.fillMaxWidth().height(43.dp).clip(RoundedCornerShape(radius))
+                .background(if (floating) Color.Transparent else c.surfaceContainer)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (mode == PlayerMode.DEFAULT) {
+                PlayerIconButton(ExpressiveIcons.Back, "Back", onBack)
+            }
+            Avatar(displayName = channelName, imageUrl = avatarUrl, size = 30)
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    buildAnnotatedString {
-                        append("$game · ")
-                        withStyle(countStyle) { append("${formatViewerCount(streamInfo.viewerCount)} viewers") }
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = c.onSurfaceVariant,
+                    channelName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = c.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (streamInfo != null) {
+                    val game = streamInfo.gameName.ifBlank { "No category" }
+                    Text(
+                        "$game · ${formatViewerCount(streamInfo.viewerCount)} viewers",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-        }
-        AdBlockPill(adBlockStatus)
-        (follow?.message ?: bell.message)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.primary, maxLines = 1) }
-        ExpressiveIconButton(
-            icon = if (bell.on) ExpressiveIcons.NotifyOn else ExpressiveIcons.Notify,
-            contentDescription = if (bell.on) "Turn off go-live alerts" else "Tell me when this channel goes live",
-            onClick = bell.toggle,
-            tint = if (bell.on) c.primary else null,
-        )
-        ExpressiveIconButton(
-            icon = ExpressiveIcons.OpenInNew,
-            contentDescription = "Open this channel's page in a new window",
-            onClick = onOpenInNewWindow,
-        )
-        if (compactMulti) {
-            ExpressiveIconButton(
-                icon = ExpressiveIcons.Grid,
-                contentDescription = "Watch with another channel",
-                onClick = onOpenMultiView,
-                style = ExpressiveButtonStyle.Tonal,
+            AdBlockPill(adBlockStatus, height = 22.dp)
+            (follow?.message ?: bell.message)?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = c.primary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 110.dp))
+            }
+            PlayerIconButton(
+                if (bell.on) ExpressiveIcons.NotifyOn else ExpressiveIcons.Notify,
+                if (bell.on) "Turn off go-live alerts" else "Tell me when this channel goes live",
+                bell.toggle,
+                active = bell.on,
             )
-        } else {
-            ExpressiveButton(
-                text = "Watch with another channel",
-                onClick = onOpenMultiView,
-                style = ExpressiveButtonStyle.Tonal,
-                size = ExpressiveButtonSize.Medium,
-                icon = ExpressiveIcons.Grid,
-            )
+            PlayerIconButton(ExpressiveIcons.OpenInNew, "Open this channel's page in a new window", onOpenInNewWindow)
+            if (compact) {
+                PlayerIconButton(ExpressiveIcons.BrowseOutlined, "Watch with another channel", onOpenMultiView)
+            } else {
+                ExpressiveButton(
+                    text = "Multi-stream",
+                    onClick = onOpenMultiView,
+                    style = ExpressiveButtonStyle.Text,
+                    size = ExpressiveButtonSize.Small,
+                    icon = ExpressiveIcons.BrowseOutlined,
+                )
+            }
+            // Menus would open under the heavyweight video surface on some desktops.
+            FollowButton(follow, size = ExpressiveButtonSize.Small, iconOnly = compact, menus = false)
         }
-        // No menu here: it would open over the video, which is a native surface that
-        // covers it. A tap removes a PureTV follow, or opens twitch.tv for a Twitch one.
-        FollowButton(follow, notFollowedStyle = ExpressiveButtonStyle.Tonal, iconOnly = compactFollow, menus = false)
-    }
     }
 }
-
-/** At or above this width the stream's top bar has room for every button label and the name. */
-private val TOP_BAR_FULL_WIDTH = 1000.dp
-
-/** Below this width Follow also shows only its icon. */
-private val TOP_BAR_COMPACT_WIDTH = 760.dp
 
 // ── Playback controls ─────────────────────────────────────────────────────────
 
@@ -1148,7 +1113,6 @@ private fun PlaybackControls(
 /** The two views the chat panel can show: the live feed, or just messages that @-mention you. */
 private enum class ChatTab(val label: String) { Chat("Chat"), Mentions("Mentions") }
 
-/** 72dp header: the Chat/Mentions toggle plus a circular close button. */
 @Composable
 private fun ChatHeader(
     selected: ChatTab,
@@ -1158,76 +1122,20 @@ private fun ChatHeader(
 ) {
     val c = PureTvTheme.colors
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(72.dp)
-            .clip(PureTvTheme.shapes.mdShape)
-            .background(c.surfaceContainer)
-            .padding(horizontal = 12.dp),
+        modifier = Modifier.fillMaxWidth().height(38.dp).clip(PureTvTheme.shapes.mdShape)
+            .background(c.surfaceContainer).padding(horizontal = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ChatTabToggle(selected = selected, mentionCount = mentionCount, onSelect = onSelectTab, modifier = Modifier.weight(1f))
-        ExpressiveIconButton(
-            icon = ExpressiveIcons.Close,
-            contentDescription = "Close chat",
-            onClick = onClose,
-            boxSize = 48.dp,
-            iconSize = 22.dp,
+        SegmentedToggle(
+            options = ChatTab.entries,
+            selected = selected,
+            label = { it.label },
+            onSelect = onSelectTab,
+            height = 28.dp,
+            trailing = { if (it == ChatTab.Mentions && mentionCount > 0) CountBadge(mentionCount.toString()) },
         )
-    }
-}
-
-/**
- * A pill-track segmented toggle, hand-built rather than the shared [com.puretv.twitch.desktop.ui.components.SegmentedToggle]
- * because the Mentions segment needs a trailing [CountBadge] and that component's
- * `label: (T) -> String` slot has no room for a second composable.
- */
-@Composable
-private fun ChatTabToggle(
-    selected: ChatTab,
-    mentionCount: Int,
-    onSelect: (ChatTab) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val c = PureTvTheme.colors
-    val shapes = PureTvTheme.shapes
-    Row(
-        modifier
-            .height(48.dp)
-            .clip(shapes.pillShape)
-            .background(c.surfaceHigh)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        ChatTab.entries.forEach { tab ->
-            val isSelected = tab == selected
-            val interaction = remember(tab) { MutableInteractionSource() }
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .expressiveClickable(
-                        interaction = interaction,
-                        onClick = { onSelect(tab) },
-                        restRadius = shapes.pill,
-                        hoverRadius = shapes.pillMorph,
-                        color = if (isSelected) c.secondaryContainer else Color.Transparent,
-                        hoverColor = if (isSelected) c.secondaryContainer else c.surfaceHighest,
-                    ),
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        tab.label,
-                        color = if (isSelected) c.onSecondaryContainer else c.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                    )
-                    if (tab == ChatTab.Mentions && mentionCount > 0) CountBadge(mentionCount.toString())
-                }
-            }
-        }
+        Spacer(Modifier.weight(1f))
+        PlayerIconButton(ExpressiveIcons.Close, "Close chat", onClose)
     }
 }
 
@@ -1379,13 +1287,13 @@ internal fun ChatInputBar(
                 .fillMaxWidth()
                 .clip(PureTvTheme.shapes.mdShape)
                 .background(c.surfaceContainer)
-                .padding(12.dp),
+                .padding(6.dp),
         ) {
             val interaction = remember { MutableInteractionSource() }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(34.dp)
                     .expressiveClickable(
                         interaction = interaction,
                         onClick = onRequestSignIn,
@@ -1394,7 +1302,7 @@ internal fun ChatInputBar(
                         color = c.surfaceHigh,
                         hoverColor = c.surfaceHighest,
                     )
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Sign in to chat", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
@@ -1581,13 +1489,13 @@ internal fun ChatInputBar(
                 .fillMaxWidth()
                 .clip(PureTvTheme.shapes.mdShape)
                 .background(c.surfaceContainer)
-                .padding(12.dp),
+                .padding(6.dp),
         ) {
             val fieldInteraction = remember { MutableInteractionSource() }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(34.dp)
                     .expressiveSurface(
                         interaction = fieldInteraction,
                         restRadius = PureTvTheme.shapes.sm,
@@ -1595,7 +1503,7 @@ internal fun ChatInputBar(
                         color = c.surfaceHigh,
                     )
                     .hoverable(fieldInteraction)
-                    .padding(start = 20.dp, end = 8.dp),
+                    .padding(start = 8.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(modifier = Modifier.weight(1f)) {

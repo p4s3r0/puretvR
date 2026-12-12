@@ -524,7 +524,7 @@ private fun VodRow(
                 contentDescription = "Play ${v.title}",
                 onClick = onClick,
                 style = ExpressiveButtonStyle.Tonal,
-                boxSize = 48.dp,
+                boxSize = 30.dp,
             )
         }
     }

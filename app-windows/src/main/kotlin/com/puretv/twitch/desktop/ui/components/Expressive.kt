@@ -204,16 +204,12 @@ fun Modifier.expressiveClickable(
  */
 enum class ExpressiveButtonStyle { Filled, Tonal, Outlined, Text, FilledTertiary }
 
-/**
- * The M3 Expressive button sizes, which run taller than baseline M3. Label size
- * scales with the button: a 14sp label in a 64dp pill reads as a small button
- * someone padded out, rather than as a large one.
- */
+/** Compact desktop sizes. Larger emphasis uses type scale with modest horizontal insets. */
 enum class ExpressiveButtonSize(val height: Dp, val hPad: Dp, val iconSize: Dp, val fontSize: TextUnit) {
-    Small(40.dp, 20.dp, 18.dp, 14.sp),
-    Medium(48.dp, 24.dp, 20.dp, 15.sp),
-    Large(56.dp, 30.dp, 24.dp, 17.sp),
-    XLarge(64.dp, 36.dp, 28.dp, 19.sp),
+    Small(30.dp, 8.dp, 15.dp, 12.sp),
+    Medium(34.dp, 10.dp, 16.dp, 13.sp),
+    Large(38.dp, 12.dp, 18.dp, 14.sp),
+    XLarge(42.dp, 14.dp, 20.dp, 15.sp),
 }
 
 @Composable
@@ -261,7 +257,7 @@ fun ExpressiveButton(
         verticalAlignment = Alignment.CenterVertically,
         // Centred, not merely spaced: a button stretched to fillMaxWidth would
         // otherwise pin its icon and label to the left edge.
-        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
         modifier = modifier
             .height(size.height)
             .expressiveClickable(
@@ -304,8 +300,8 @@ fun ExpressiveIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     style: ExpressiveButtonStyle = ExpressiveButtonStyle.Text,
-    boxSize: Dp = 48.dp,
-    iconSize: Dp = 24.dp,
+    boxSize: Dp = 34.dp,
+    iconSize: Dp = 18.dp,
     enabled: Boolean = true,
     tint: Color? = null,
 ) {
@@ -376,7 +372,7 @@ fun SplitButton(
     trailingIcon: ImageVector,
     onTrailingClick: () -> Unit,
     modifier: Modifier = Modifier,
-    height: Dp = 64.dp,
+    height: Dp = 36.dp,
 ) {
     val c = PureTvTheme.colors
     val shapes = PureTvTheme.shapes
@@ -400,7 +396,7 @@ fun SplitButton(
     Row(modifier.height(height), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier
                 .fillMaxHeight()
                 .clip(
@@ -413,14 +409,14 @@ fun SplitButton(
                 .hoverable(leadInteraction)
                 .handCursor()
                 .clickable(interactionSource = leadInteraction, indication = null, onClick = onClick)
-                .padding(horizontal = 34.dp),
+                .padding(horizontal = 10.dp),
         ) {
-            icon?.let { Icon(it, contentDescription = null, tint = c.onPrimary, modifier = Modifier.size(28.dp)) }
+            icon?.let { Icon(it, contentDescription = null, tint = c.onPrimary, modifier = Modifier.size(17.dp)) }
             Text(
                 text,
                 color = c.onPrimary,
                 style = MaterialTheme.typography.titleMedium,
-                fontSize = 19.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
             )
@@ -429,7 +425,7 @@ fun SplitButton(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxHeight()
-                .width(60.dp)
+                .width(34.dp)
                 .clip(
                     RoundedCornerShape(
                         topStart = inner, bottomStart = inner,
@@ -441,7 +437,7 @@ fun SplitButton(
                 .handCursor()
                 .clickable(interactionSource = trailInteraction, indication = null, onClick = onTrailingClick),
         ) {
-            Icon(trailingIcon, contentDescription = null, tint = c.onPrimary, modifier = Modifier.size(26.dp))
+            Icon(trailingIcon, contentDescription = null, tint = c.onPrimary, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -471,7 +467,7 @@ fun ExpressiveFilterChip(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(40.dp)
+            .height(30.dp)
             .expressiveClickable(
                 interaction = interaction,
                 onClick = onClick,
@@ -482,16 +478,15 @@ fun ExpressiveFilterChip(
                 borderWidth = 1.5.dp,
                 borderColor = if (selected) Color.Transparent else c.outlineVariant,
             )
-            .padding(horizontal = 18.dp),
+            .padding(horizontal = 8.dp),
     ) {
-        // The check grows in from the left edge as the chip widens, rather than the label
-        // jumping 26dp sideways. Its gap lives inside it so the spacing goes with it.
+        // The check and its gap grow together when the chip is selected.
         AnimatedVisibility(
             visible = selected,
             enter = fadeIn(PureTvMotion.fade(PureTvMotion.Fast)) + expandHorizontally(PureTvMotion.resize(), expandFrom = Alignment.Start),
             exit = fadeOut(PureTvMotion.fade(PureTvMotion.Fast)) + shrinkHorizontally(PureTvMotion.resize(), shrinkTowards = Alignment.Start),
         ) {
-            Icon(ExpressiveIcons.Check, contentDescription = null, tint = fg, modifier = Modifier.padding(end = 8.dp).size(18.dp))
+            Icon(ExpressiveIcons.Check, contentDescription = null, tint = fg, modifier = Modifier.padding(end = 4.dp).size(14.dp))
         }
         Text(label, color = fg, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
@@ -529,7 +524,8 @@ fun <T> SegmentedToggle(
     label: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
-    height: Dp = 48.dp,
+    height: Dp = 30.dp,
+    trailing: @Composable (T) -> Unit = {},
 ) {
     val c = PureTvTheme.colors
     val shapes = PureTvTheme.shapes
@@ -538,8 +534,8 @@ fun <T> SegmentedToggle(
             .height(height)
             .clip(shapes.pillShape)
             .background(c.surfaceHigh)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         options.forEach { option ->
@@ -557,19 +553,17 @@ fun <T> SegmentedToggle(
                         color = if (isSelected) c.secondaryContainer else Color.Transparent,
                         hoverColor = if (isSelected) c.secondaryContainer else c.surfaceHighest,
                     )
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 8.dp),
             ) {
                 val ink by animateColorAsState(
                     if (isSelected) c.onSecondaryContainer else c.onSurfaceVariant,
                     PureTvMotion.effects(),
                     label = "segmentInk",
                 )
-                Text(
-                    label(option),
-                    color = ink,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(label(option), color = ink, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    trailing(option)
+                }
             }
         }
     }
@@ -624,9 +618,9 @@ fun ShieldPill(
             .height(height)
             .clip(PureTvTheme.shapes.pillShape)
             .background(c.tertiaryContainer)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Icon(icon, contentDescription = null, tint = c.onTertiaryContainer, modifier = Modifier.size(height * 0.5f))
         Text(text, style = PureTvType.badge, color = c.onTertiaryContainer, maxLines = 1)

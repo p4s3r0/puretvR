@@ -32,16 +32,13 @@ import com.puretv.twitch.desktop.ui.theme.PureTvTheme
  */
 enum class ButtonVariant { Primary, Secondary, Ghost, Destructive }
 
-enum class ButtonSize(val height: Dp, val hPad: Dp) {
-    Sm(40.dp, 18.dp),
-    Md(48.dp, 22.dp),
-    Lg(56.dp, 26.dp),
-}
+enum class ButtonSize(internal val expressiveSize: ExpressiveButtonSize) {
+    Sm(ExpressiveButtonSize.Small),
+    Md(ExpressiveButtonSize.Medium),
+    Lg(ExpressiveButtonSize.Large);
 
-private fun ButtonSize.expressive() = when (this) {
-    ButtonSize.Sm -> ExpressiveButtonSize.Small
-    ButtonSize.Md -> ExpressiveButtonSize.Medium
-    ButtonSize.Lg -> ExpressiveButtonSize.Large
+    val height get() = expressiveSize.height
+    val hPad get() = expressiveSize.hPad
 }
 
 @Composable
@@ -78,7 +75,7 @@ fun PureButton(
                 )
                 .padding(horizontal = size.hPad),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     color = if (variant == ButtonVariant.Primary) c.onPrimary else c.onSurface,
@@ -108,7 +105,7 @@ fun PureButton(
             // badge and the close button use, so "irreversible" reads consistently.
             ButtonVariant.Destructive -> ExpressiveButtonStyle.FilledTertiary
         },
-        size = size.expressive(),
+        size = size.expressiveSize,
         icon = leadingIcon,
         enabled = enabled,
     )

@@ -202,6 +202,8 @@ fun FollowButton(
                 onClick = onClick,
                 style = if (following) ExpressiveButtonStyle.Tonal else notFollowedStyle,
                 enabled = control != null,
+                boxSize = size.height,
+                iconSize = size.iconSize,
             )
         } else {
             ExpressiveButton(
