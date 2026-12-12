@@ -8,8 +8,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import com.puretv.twitch.desktop.ui.components.pressScale
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -167,7 +166,7 @@ fun SearchContent(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(PureTvTheme.shapes.card))
+                            .clip(PureTvTheme.shapes.cardShape)
                             .background(c.surfaceLow),
                     ) {
                         // Container clips its children, so the first and last row inherit
@@ -197,11 +196,6 @@ private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(text, style = MaterialTheme.typography.titleMedium, color = PureTvTheme.colors.onSurface, modifier = modifier)
 }
 
-/**
- * The morphing search bar: a real editable [BasicTextField] wearing the pill's
- * clothes. It shares one interaction source between the outer hover and the
- * field's own focus, so the corner squares off on either.
- */
 @Composable
 private fun SearchField(query: String, onQueryChange: (String) -> Unit, modifier: Modifier = Modifier) {
     val c = PureTvTheme.colors
@@ -211,20 +205,22 @@ private fun SearchField(query: String, onQueryChange: (String) -> Unit, modifier
     // Opening Search puts the cursor in the box, so you can type straight away.
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
-    val radius by animateDpAsState(
-        targetValue = if (hovered || focused) 20.dp else 32.dp,
-        animationSpec = PureTvMotion.morph(),
-        label = "searchFieldRadius",
-    )
+    val shape = PureTvTheme.shapes.mdShape
+    val borderColor = when {
+        focused -> c.primary
+        hovered -> c.outline
+        else -> c.outlineVariant
+    }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(48.dp)
             .hoverable(interaction)
-            .clip(RoundedCornerShape(radius))
+            .clip(shape)
             .background(c.surfaceHigh)
-            .padding(horizontal = 24.dp),
+            .border(1.dp, borderColor, shape)
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {

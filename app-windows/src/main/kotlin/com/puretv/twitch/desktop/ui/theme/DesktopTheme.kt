@@ -2,6 +2,7 @@ package com.puretv.twitch.desktop.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -201,48 +202,28 @@ val themeColors: Map<ThemeVariant, PureTvDesktopColors> = mapOf(
 
 // ── Shape ──────────────────────────────────────────────────────────────────────
 
-/**
- * How far corners round and how far they morph. The user picks this in Settings;
- * it is the "expressiveness" dial the M3 Expressive spec talks about, exposed
- * rather than baked in.
- */
+/** Corner presets. The stored keys are shared with older desktop builds. */
 enum class ShapeIntensity(val key: String, val displayName: String) {
-    CALM("calm", "Calm"),
-    EXPRESSIVE("expressive", "Expressive"),
-    MAXIMAL("maximal", "Maximal");
+    CALM("calm", "Square"),
+    EXPRESSIVE("expressive", "Compact"),
+    MAXIMAL("maximal", "Soft");
 
     companion object {
         fun fromKey(key: String) = entries.firstOrNull { it.key == key } ?: EXPRESSIVE
     }
 }
 
-/**
- * The corner vocabulary. [card] and [hero] scale with [ShapeIntensity]; the rest
- * are fixed because they are structural (a pill is a pill at every intensity).
- *
- * [cardMorph] / [heroMorph] / [pillMorph] are the radii those surfaces animate TO
- * on hover. The M3 Expressive move is that a pill squares off and a square rounds
- * out. The delta is the feedback, so both directions are represented.
- */
-data class PureTvShapes(
-    val card: Dp,
-    val cardMorph: Dp,
-    val hero: Dp,
-    val heroMorph: Dp,
-) {
-    val xs: Dp = 8.dp
-    val sm: Dp = 12.dp
-    val md: Dp = 16.dp
-    val thumb: Dp = 14.dp
-
-    /** Full-round. Used for nav items, chips, badges, avatars, CTA buttons. */
-    val pill: Dp = 999.dp
-
-    /** What a pill morphs INTO on hover: the signature "pill squares off" cue. */
-    val pillMorph: Dp = 14.dp
-
-    /** The outermost panes: nav rail and the content surface. */
-    val pane: Dp = 28.dp
+/** Shared desktop radii for cards, panes, buttons and hover states. */
+data class PureTvShapes(val sm: Dp, val md: Dp) {
+    val xs: Dp = sm / 2
+    val thumb: Dp = sm
+    val card: Dp = md
+    val cardMorph: Dp = md
+    val hero: Dp = md
+    val heroMorph: Dp = md
+    val pill: Dp = sm
+    val pillMorph: Dp = sm
+    val pane: Dp = 0.dp
 
     val cardShape get() = RoundedCornerShape(card)
     val heroShape get() = RoundedCornerShape(hero)
@@ -254,9 +235,9 @@ data class PureTvShapes(
 }
 
 val shapeScale: Map<ShapeIntensity, PureTvShapes> = mapOf(
-    ShapeIntensity.CALM to PureTvShapes(card = 12.dp, cardMorph = 20.dp, hero = 20.dp, heroMorph = 26.dp),
-    ShapeIntensity.EXPRESSIVE to PureTvShapes(card = 20.dp, cardMorph = 32.dp, hero = 28.dp, heroMorph = 40.dp),
-    ShapeIntensity.MAXIMAL to PureTvShapes(card = 28.dp, cardMorph = 48.dp, hero = 48.dp, heroMorph = 64.dp),
+    ShapeIntensity.CALM to PureTvShapes(sm = 0.dp, md = 0.dp),
+    ShapeIntensity.EXPRESSIVE to PureTvShapes(sm = 3.dp, md = 6.dp),
+    ShapeIntensity.MAXIMAL to PureTvShapes(sm = 5.dp, md = 8.dp),
 )
 
 // ── Typography ─────────────────────────────────────────────────────────────────
@@ -379,6 +360,13 @@ fun PureTvDesktopTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = PureTvDesktopTypography,
+            shapes = Shapes(
+                extraSmall = RoundedCornerShape(shapes.xs),
+                small = shapes.smShape,
+                medium = shapes.mdShape,
+                large = shapes.cardShape,
+                extraLarge = shapes.heroShape,
+            ),
             content = content,
         )
     }

@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -120,7 +119,7 @@ fun LoginContent(koin: Koin) {
                         // A one-off radius, not one of the shape-intensity steps: the
                         // single largest, calmest surface on the app deliberately
                         // doesn't flex with the user's shape-intensity dial.
-                        .clip(RoundedCornerShape(48.dp))
+                        .clip(PureTvTheme.shapes.mdShape)
                         .background(c.surfaceContainer)
                         .padding(if (compact) 32.dp else 48.dp),
                 ) {
@@ -238,8 +237,8 @@ private fun AppMark() {
             .hoverable(interaction)
             .expressiveSurface(
                 interaction = interaction,
-                restRadius = 32.dp,
-                hoverRadius = 44.dp,
+                restRadius = PureTvTheme.shapes.sm,
+                hoverRadius = PureTvTheme.shapes.sm,
                 color = c.primary,
             ),
     ) {

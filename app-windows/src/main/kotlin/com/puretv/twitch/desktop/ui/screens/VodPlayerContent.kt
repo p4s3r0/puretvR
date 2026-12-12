@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -110,7 +109,6 @@ import java.awt.event.KeyEvent
 /** The player-chrome card radius. Fixed rather than [PureTvTheme.shapes] because the
  *  live and VOD players share this exact silhouette regardless of the user's shape
  *  intensity setting -- it is a player-surface convention, not a content-card one. */
-private val PlayerCardShape = RoundedCornerShape(24.dp)
 
 /** Arrow-key skip distances. Shift takes the coarse step, matching most players. */
 private const val SeekStepMs = 10_000L
@@ -428,7 +426,7 @@ private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: Windo
                         }
                     }
 
-                    Box(Modifier.weight(1f).fillMaxWidth().clip(PlayerCardShape).background(c.surfaceContainer)) {
+                    Box(Modifier.weight(1f).fillMaxWidth().clip(PureTvTheme.shapes.mdShape).background(c.surfaceContainer)) {
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
@@ -494,7 +492,7 @@ private fun VodTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(72.dp)
-            .clip(PlayerCardShape)
+            .clip(PureTvTheme.shapes.mdShape)
             .background(if (floating) Color.Transparent else c.surfaceContainer)
             .padding(start = if (mode == PlayerMode.DEFAULT) 8.dp else 20.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -578,7 +576,7 @@ private fun VodControls(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(PlayerCardShape)
+            .clip(PureTvTheme.shapes.mdShape)
             .background(if (floating) Color.Transparent else c.surfaceContainer)
             .padding(horizontal = if (floating) 20.dp else 16.dp),
     ) {
@@ -622,7 +620,7 @@ private fun VodControls(
                     .expressiveClickable(
                         interaction = playInteraction,
                         onClick = viewModel::togglePlayPause,
-                        restRadius = 28.dp,
+                        restRadius = PureTvTheme.shapes.sm,
                         hoverRadius = shapes.thumb,
                         color = c.primary,
                     ),

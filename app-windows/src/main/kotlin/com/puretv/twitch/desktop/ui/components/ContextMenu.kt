@@ -208,8 +208,8 @@ fun ContextMenuPopup(host: ContextMenuHost) {
                                 host.dismiss()
                                 action.onClick()
                             },
-                            restRadius = 12.dp,
-                            hoverRadius = 8.dp,
+                            restRadius = PureTvTheme.shapes.sm,
+                            hoverRadius = PureTvTheme.shapes.sm,
                             color = androidx.compose.ui.graphics.Color.Transparent,
                             hoverColor = c.surfaceHigh,
                         )

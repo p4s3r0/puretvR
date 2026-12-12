@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -131,7 +130,7 @@ private fun UpdateBannerBody(
                 val progress by animateFloatAsState(state.progress, PureTvMotion.fade(PureTvMotion.Slow), label = "updateProgress")
                 LinearProgressIndicator(
                     progress = { progress },
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(PureTvTheme.shapes.smShape),
                     color = c.onPrimaryContainer,
                     trackColor = c.onPrimaryContainer.copy(alpha = 0.24f),
                 )
@@ -191,7 +190,7 @@ private fun BannerIcon(
     glyph: androidx.compose.ui.graphics.Color,
 ) {
     Box(
-        Modifier.size(40.dp).clip(CircleShape).background(circle),
+        Modifier.size(40.dp).clip(PureTvTheme.shapes.smShape).background(circle),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = null, tint = glyph, modifier = Modifier.size(22.dp))

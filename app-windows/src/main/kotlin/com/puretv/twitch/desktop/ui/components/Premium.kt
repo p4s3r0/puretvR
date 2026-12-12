@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -197,11 +196,11 @@ fun StreamCardSkeleton(modifier: Modifier = Modifier) {
     Column(modifier = modifier) {
         Skeleton(modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(PureTvTheme.shapes.thumbShape))
         Spacer(Modifier.height(8.dp))
-        Skeleton(modifier = Modifier.fillMaxWidth(0.6f).height(14.dp).clip(RoundedCornerShape(4.dp)))
+        Skeleton(modifier = Modifier.fillMaxWidth(0.6f).height(14.dp).clip(PureTvTheme.shapes.mdShape))
         Spacer(Modifier.height(6.dp))
-        Skeleton(modifier = Modifier.fillMaxWidth(0.85f).height(12.dp).clip(RoundedCornerShape(4.dp)))
+        Skeleton(modifier = Modifier.fillMaxWidth(0.85f).height(12.dp).clip(PureTvTheme.shapes.mdShape))
         Spacer(Modifier.height(4.dp))
-        Skeleton(modifier = Modifier.fillMaxWidth(0.45f).height(12.dp).clip(RoundedCornerShape(4.dp)))
+        Skeleton(modifier = Modifier.fillMaxWidth(0.45f).height(12.dp).clip(PureTvTheme.shapes.mdShape))
     }
 }
 

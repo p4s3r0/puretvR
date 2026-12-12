@@ -74,7 +74,7 @@ fun FollowingContent(viewModel: FollowedRailViewModel, onOpenChannel: (String) -
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 36.dp, bottom = 40.dp),
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 32.dp),
     ) {
         item(key = "header") { FollowingHeader() }
 

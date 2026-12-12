@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -339,7 +338,7 @@ private fun ClickFlash(icon: ImageVector?, trigger: Int, modifier: Modifier) {
                 scaleX = s
                 scaleY = s
             }
-            .clip(CircleShape)
+            .clip(PureTvTheme.shapes.mdShape)
             .background(Color.Black.copy(alpha = 0.55f)),
         contentAlignment = Alignment.Center,
     ) {
@@ -366,7 +365,7 @@ private fun BufferingSpinner(buffering: Boolean, modifier: Modifier) {
         modifier = modifier,
     ) {
         Box(
-            Modifier.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
+            Modifier.size(64.dp).clip(PureTvTheme.shapes.mdShape).background(Color.Black.copy(alpha = 0.45f)),
             contentAlignment = Alignment.Center,
         ) {
             CircularProgressIndicator(color = PureTvTheme.colors.primary, strokeWidth = 3.dp, modifier = Modifier.size(34.dp))

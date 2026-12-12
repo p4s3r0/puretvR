@@ -313,8 +313,8 @@ private fun HeroAvatar(displayName: String, imageUrl: String?) {
             .hoverable(interaction)
             .expressiveSurface(
                 interaction = interaction,
-                restRadius = 48.dp,
-                hoverRadius = 72.dp,
+                restRadius = PureTvTheme.shapes.sm,
+                hoverRadius = PureTvTheme.shapes.sm,
                 color = c.surfaceHigh,
                 borderWidth = 5.dp,
                 borderColor = c.surface,

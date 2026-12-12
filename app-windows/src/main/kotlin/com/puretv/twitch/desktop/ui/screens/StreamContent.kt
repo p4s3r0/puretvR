@@ -192,7 +192,6 @@ private val CHAT_WIDTH = 392.dp
 /** Chat's own three panels (header, message list, composer) stay rounded even
  *  when the player chrome goes edge-to-edge in theater/fullscreen: chat reads
  *  as a floating card regardless of how immersive the video gets. */
-private val CHAT_PANEL_RADIUS = 24.dp
 
 /**
  * Watch screen with stable VLC surface.
@@ -290,7 +289,7 @@ private fun StreamScreen(
     // the shell: easing the padding would resize the video surface on every frame.
     val immersive = mode != PlayerMode.DEFAULT
     val groundPad = if (immersive) 0.dp else 8.dp
-    val panelRadius = if (immersive) 0.dp else 24.dp
+    val panelRadius = if (immersive) 0.dp else PureTvTheme.shapes.md
 
     // Chat takes or gives back its width in one step (see PureTvMotion.sidePanelSize),
     // so the video beside it resizes once per toggle; the card itself slides and fades.
@@ -854,7 +853,7 @@ private fun StreamScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(CHAT_PANEL_RADIUS))
+                            .clip(PureTvTheme.shapes.mdShape)
                             .background(c.surfaceContainer),
                     ) {
                         CompositionLocalProvider(
@@ -1145,8 +1144,8 @@ private fun PlayPauseButton(isPlaying: Boolean, onClick: () -> Unit) {
             .expressiveClickable(
                 interaction = interaction,
                 onClick = onClick,
-                restRadius = 28.dp,
-                hoverRadius = 14.dp,
+                restRadius = PureTvTheme.shapes.sm,
+                hoverRadius = PureTvTheme.shapes.sm,
                 color = c.primary,
             ),
     ) {
@@ -1170,8 +1169,8 @@ private fun VolumeButton(isMuted: Boolean, onClick: () -> Unit) {
             .expressiveClickable(
                 interaction = interaction,
                 onClick = onClick,
-                restRadius = 28.dp,
-                hoverRadius = 14.dp,
+                restRadius = PureTvTheme.shapes.sm,
+                hoverRadius = PureTvTheme.shapes.sm,
                 color = c.surfaceHigh,
                 hoverColor = c.surfaceHighest,
             ),
@@ -1205,7 +1204,7 @@ private fun ConnectedControlsGroup(
     Row(
         modifier = Modifier
             .height(56.dp)
-            .clip(RoundedCornerShape(28.dp))
+            .clip(PureTvTheme.shapes.mdShape)
             .background(c.surfaceHigh),
     ) {
         // "Even out loud and quiet audio" (A): lit while it is on, like chat and theater.
@@ -1287,7 +1286,7 @@ private fun ChatHeader(
         modifier = Modifier
             .fillMaxWidth()
             .height(72.dp)
-            .clip(RoundedCornerShape(CHAT_PANEL_RADIUS))
+            .clip(PureTvTheme.shapes.mdShape)
             .background(c.surfaceContainer)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1503,7 +1502,7 @@ internal fun ChatInputBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(CHAT_PANEL_RADIUS))
+                .clip(PureTvTheme.shapes.mdShape)
                 .background(c.surfaceContainer)
                 .padding(12.dp),
         ) {
@@ -1515,8 +1514,8 @@ internal fun ChatInputBar(
                     .expressiveClickable(
                         interaction = interaction,
                         onClick = onRequestSignIn,
-                        restRadius = 28.dp,
-                        hoverRadius = 16.dp,
+                        restRadius = PureTvTheme.shapes.sm,
+                        hoverRadius = PureTvTheme.shapes.sm,
                         color = c.surfaceHigh,
                         hoverColor = c.surfaceHighest,
                     )
@@ -1705,7 +1704,7 @@ internal fun ChatInputBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(CHAT_PANEL_RADIUS))
+                .clip(PureTvTheme.shapes.mdShape)
                 .background(c.surfaceContainer)
                 .padding(12.dp),
         ) {
@@ -1716,8 +1715,8 @@ internal fun ChatInputBar(
                     .height(56.dp)
                     .expressiveSurface(
                         interaction = fieldInteraction,
-                        restRadius = 28.dp,
-                        hoverRadius = 16.dp,
+                        restRadius = PureTvTheme.shapes.sm,
+                        hoverRadius = PureTvTheme.shapes.sm,
                         color = c.surfaceHigh,
                     )
                     .hoverable(fieldInteraction)

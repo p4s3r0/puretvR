@@ -105,7 +105,7 @@ fun EmotePickerPanel(
                     .hoverable(searchInteraction)
                     .expressiveSurface(
                         interaction = searchInteraction,
-                        restRadius = 22.dp,
+                        restRadius = PureTvTheme.shapes.sm,
                         hoverRadius = shapes.md,
                         color = c.surfaceHigh,
                     )
@@ -186,8 +186,8 @@ private fun EmoteTile(emote: PickableEmote, onPick: (PickableEmote) -> Unit) {
             .expressiveClickable(
                 interaction = interaction,
                 onClick = { onPick(emote) },
-                restRadius = 10.dp,
-                hoverRadius = 17.dp,
+                restRadius = PureTvTheme.shapes.sm,
+                hoverRadius = PureTvTheme.shapes.sm,
                 hoverColor = c.surfaceHighest,
                 pressScale = 1f,
             ),

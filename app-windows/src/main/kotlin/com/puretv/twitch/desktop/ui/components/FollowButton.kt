@@ -293,8 +293,8 @@ private fun MenuRow(label: String, icon: ImageVector, onClick: () -> Unit) {
             .expressiveClickable(
                 interaction = interaction,
                 onClick = onClick,
-                restRadius = 12.dp,
-                hoverRadius = 8.dp,
+                restRadius = PureTvTheme.shapes.sm,
+                hoverRadius = PureTvTheme.shapes.sm,
                 color = Color.Transparent,
                 hoverColor = c.surfaceHigh,
             )

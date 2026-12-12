@@ -269,7 +269,6 @@ fun App(
             var destination by remember { mutableStateOf(startScreen.tab) }
             var railExpanded by remember { mutableStateOf(true) }
             val c = PureTvTheme.colors
-            val shapes = PureTvTheme.shapes
             // The row a stream is opened from is remembered for channel flipping; entry
             // points that are not a row (rail, search, following, notifications) clear it.
             val flipOrigin = remember { koin.get<FlipOrigin>() }
@@ -438,22 +437,15 @@ fun App(
                         )
                     }
 
-                    // Immersive playback drops the gutter so the video fills the window
-                    // edge to edge; the pane's rounding goes with it, since a rounded
-                    // corner over a black video surface would just show the ground.
-                    // Not animated: only a player screen goes immersive, and easing the
-                    // gutter would resize the native video surface on every frame. The
-                    // rail leaves in the same frame (it has no exit), so the shell
-                    // switches in one step and the video resizes once.
-                    val gutter = if (shell.isImmersive) 0.dp else 8.dp
-                    val paneCorner = if (shell.isImmersive) 0.dp else shapes.pane
+                    // Drop the divider with the rail so immersive video fills the window.
+                    val divider = if (shell.isImmersive) 0.dp else 1.dp
 
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .padding(start = gutter, end = gutter, bottom = gutter),
-                        horizontalArrangement = Arrangement.spacedBy(gutter),
+                            .background(c.outlineVariant),
+                        horizontalArrangement = Arrangement.spacedBy(divider),
                     ) {
                         AnimatedVisibility(
                             visible = !shell.isImmersive,
@@ -500,7 +492,6 @@ fun App(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(paneCorner.coerceAtLeast(0.dp)))
                                 .background(c.surface),
                         ) {
                             // The three player screens host the native video surface and swap
@@ -827,8 +818,8 @@ private fun WinButton(onClick: () -> Unit, isClose: Boolean = false, content: @C
             .expressiveClickable(
                 interaction = interaction,
                 onClick = onClick,
-                restRadius = 18.dp,
-                hoverRadius = if (isClose) 12.dp else PureTvTheme.shapes.pillMorph,
+                restRadius = PureTvTheme.shapes.sm,
+                hoverRadius = PureTvTheme.shapes.pillMorph,
                 color = Color.Transparent,
                 hoverColor = if (isClose) c.errorContainer else c.surfaceHigh,
             ),
@@ -931,8 +922,8 @@ private fun NavigationRail(
         RailRow(
             onClick = onToggleExpanded,
             expanded = expanded,
-            height = 52.dp,
-            restRadius = 20.dp,
+            height = 44.dp,
+            restRadius = shapes.pill,
             hoverRadius = shapes.pillMorph,
             color = Color.Transparent,
             hoverColor = c.surfaceHigh,
@@ -955,9 +946,9 @@ private fun NavigationRail(
             RailRow(
                 onClick = { onResumeVod(VodLaunch(resumable.vodId, resumable.channelLogin, resumable.title, resumable.thumbnailUrl)) },
                 expanded = expanded,
-                height = 60.dp,
-                restRadius = 20.dp,
-                hoverRadius = 30.dp,
+                height = 48.dp,
+                restRadius = shapes.pill,
+                hoverRadius = shapes.pillMorph,
                 color = c.primaryContainer,
                 hoverColor = c.primary,
                 icon = ExpressiveIcons.Resume,
@@ -981,9 +972,9 @@ private fun NavigationRail(
             RailRow(
                 onClick = { onSelect(dest) },
                 expanded = expanded,
-                height = 56.dp,
-                restRadius = 28.dp,
-                hoverRadius = 16.dp,
+                height = 44.dp,
+                restRadius = shapes.pill,
+                hoverRadius = shapes.pillMorph,
                 color = if (isSelected) c.secondaryContainer else Color.Transparent,
                 hoverColor = if (isSelected) c.secondaryContainer else c.surfaceHigh,
                 icon = if (isSelected) dest.icon else dest.outlineIcon,

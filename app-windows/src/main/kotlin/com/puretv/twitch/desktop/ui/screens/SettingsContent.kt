@@ -37,8 +37,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -107,10 +105,10 @@ fun SettingsContent(koin: Koin, onExit: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(top = 36.dp, start = 32.dp, end = 32.dp, bottom = 40.dp),
+            .padding(top = 24.dp, start = 24.dp, end = 24.dp, bottom = 32.dp),
     ) {
         PageTitle("Settings")
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(20.dp))
 
         ColourPanel(
             currentVariant = ThemeVariant.fromKey(state.settings.theme),
@@ -282,8 +280,8 @@ private fun ColourSwatch(variant: ThemeVariant, selected: Boolean, onClick: () -
             .expressiveClickable(
                 interaction = interaction,
                 onClick = onClick,
-                restRadius = 24.dp,
-                hoverRadius = 32.dp,
+                restRadius = PureTvTheme.shapes.sm,
+                hoverRadius = PureTvTheme.shapes.sm,
                 color = if (selected) c.primary else Color.Transparent,
                 pressScale = 1f,
             )
@@ -292,20 +290,20 @@ private fun ColourSwatch(variant: ThemeVariant, selected: Boolean, onClick: () -
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
+                .clip(PureTvTheme.shapes.mdShape)
                 .background(vc.surfaceLow)
                 .padding(16.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
-                    Modifier.weight(2f).height(56.dp).clip(RoundedCornerShape(16.dp)).background(vc.primary),
+                    Modifier.weight(2f).height(56.dp).clip(PureTvTheme.shapes.mdShape).background(vc.primary),
                 )
                 Box(
-                    Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(16.dp))
+                    Modifier.weight(1f).height(56.dp).clip(PureTvTheme.shapes.mdShape)
                         .background(vc.secondaryContainer),
                 )
                 Box(
-                    Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(16.dp))
+                    Modifier.weight(1f).height(56.dp).clip(PureTvTheme.shapes.mdShape)
                         .background(vc.tertiaryContainer),
                 )
             }
@@ -339,11 +337,11 @@ private fun ShapeAndMotionPanel(currentIntensity: ShapeIntensity, onSelect: (Sha
     val c = PureTvTheme.colors
     ExpressivePanel {
         Column {
-            Text("Shape and motion", style = MaterialTheme.typography.titleLarge, color = c.onSurface)
+            Text("Appearance", style = MaterialTheme.typography.titleLarge, color = c.onSurface)
             Spacer(Modifier.height(20.dp))
             SettingsRow(
-                label = "Expressiveness",
-                description = "How far corners round, and how much they morph when you press them.",
+                label = "Corners",
+                description = "Corner style for cards, menus, and controls.",
             ) {
                 SegmentedToggle(
                     options = ShapeIntensity.entries,
@@ -686,7 +684,7 @@ private fun AdBlockPanel() {
     ExpressivePanel(color = c.tertiaryContainer) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             Box(
-                modifier = Modifier.size(56.dp).clip(CircleShape).background(c.onTertiaryContainer),
+                modifier = Modifier.size(56.dp).clip(PureTvTheme.shapes.mdShape).background(c.onTertiaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(

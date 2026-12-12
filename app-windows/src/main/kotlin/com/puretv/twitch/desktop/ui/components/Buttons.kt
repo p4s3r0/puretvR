@@ -67,8 +67,8 @@ fun PureButton(
                 .height(size.height)
                 .expressiveSurface(
                     interaction = interaction,
-                    restRadius = size.height / 2,
-                    hoverRadius = size.height / 2,
+                    restRadius = PureTvTheme.shapes.pill,
+                    hoverRadius = PureTvTheme.shapes.pill,
                     color = when (variant) {
                         ButtonVariant.Primary -> c.primary
                         ButtonVariant.Destructive -> c.errorContainer

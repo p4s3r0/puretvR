@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -134,7 +133,7 @@ fun VodPickerPanel(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(PureTvTheme.shapes.mdShape)
                     .background(c.surfaceHigh)
                     .padding(horizontal = 20.dp),
                 contentAlignment = Alignment.CenterStart,
@@ -201,7 +200,7 @@ fun VodPickerPanel(
                                         ),
                                     )
                                 },
-                                restRadius = 16.dp,
+                                restRadius = PureTvTheme.shapes.sm,
                                 hoverRadius = PureTvTheme.shapes.cardMorph,
                                 color = c.surfaceHigh,
                                 hoverColor = c.surfaceHighest,
@@ -218,7 +217,7 @@ fun VodPickerPanel(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .padding(6.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(PureTvTheme.shapes.mdShape)
                                     .background(Color.Black.copy(alpha = 0.6f))
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             )

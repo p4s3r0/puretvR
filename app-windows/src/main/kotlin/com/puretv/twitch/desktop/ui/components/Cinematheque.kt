@@ -280,8 +280,8 @@ fun AdBlockPill(status: AdBlockStatus, modifier: Modifier = Modifier) {
         Row(
             modifier
                 .height(36.dp)
-                .clip(CircleShape)
-                .border(1.5.dp, c.outlineVariant, CircleShape)
+                .clip(PureTvTheme.shapes.pillShape)
+                .border(1.5.dp, c.outlineVariant, PureTvTheme.shapes.pillShape)
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -624,7 +624,7 @@ private fun ChatBadge(text: String, bg: Color, fg: Color) {
         style = PureTvType.dataSmall,
         color = fg,
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(PureTvTheme.shapes.pillShape)
             .background(bg)
             .padding(horizontal = 4.dp, vertical = 1.dp),
     )

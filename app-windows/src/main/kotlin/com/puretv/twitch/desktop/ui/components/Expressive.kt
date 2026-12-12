@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -268,7 +267,7 @@ fun ExpressiveButton(
             .expressiveClickable(
                 interaction = interaction,
                 onClick = onClick,
-                restRadius = size.height / 2,
+                restRadius = shapes.pill,
                 hoverRadius = shapes.pillMorph,
                 color = bg,
                 hoverColor = bgHover,
@@ -296,8 +295,7 @@ fun ExpressiveButton(
 }
 
 /**
- * Icon-only button. Round at rest, squircle on hover: the smallest possible
- * expression of the morph, and the one the user meets most often.
+ * Icon-only button with the shared control shape.
  */
 @Composable
 fun ExpressiveIconButton(
@@ -347,7 +345,7 @@ fun ExpressiveIconButton(
             .expressiveClickable(
                 interaction = interaction,
                 onClick = onClick,
-                restRadius = boxSize / 2,
+                restRadius = shapes.pill,
                 hoverRadius = shapes.pillMorph,
                 color = bg,
                 hoverColor = bgHover,
@@ -386,15 +384,15 @@ fun SplitButton(
     val trailInteraction = remember { MutableInteractionSource() }
     val leadHovered by leadInteraction.collectIsHoveredAsState()
     val trailHovered by trailInteraction.collectIsHoveredAsState()
-    val inner = 6.dp
+    val inner = shapes.xs
 
     val leadOuter by animateDpAsState(
-        if (leadHovered) shapes.pillMorph else height / 2,
+        if (leadHovered) shapes.pillMorph else shapes.pill,
         PureTvMotion.morph(),
         label = "splitLead",
     )
     val trailOuter by animateDpAsState(
-        if (trailHovered) shapes.pillMorph else height / 2,
+        if (trailHovered) shapes.pillMorph else shapes.pill,
         PureTvMotion.morph(),
         label = "splitTrail",
     )
@@ -477,8 +475,8 @@ fun ExpressiveFilterChip(
             .expressiveClickable(
                 interaction = interaction,
                 onClick = onClick,
-                restRadius = 20.dp,
-                hoverRadius = 12.dp,
+                restRadius = PureTvTheme.shapes.sm,
+                hoverRadius = PureTvTheme.shapes.sm,
                 color = if (selected) c.secondaryContainer else Color.Transparent,
                 hoverColor = if (selected) c.secondaryContainer else c.surfaceHigh,
                 borderWidth = 1.5.dp,
@@ -554,7 +552,7 @@ fun <T> SegmentedToggle(
                     .expressiveClickable(
                         interaction = interaction,
                         onClick = { onSelect(option) },
-                        restRadius = height / 2,
+                        restRadius = shapes.pill,
                         hoverRadius = shapes.pillMorph,
                         color = if (isSelected) c.secondaryContainer else Color.Transparent,
                         hoverColor = if (isSelected) c.secondaryContainer else c.surfaceHighest,
@@ -593,7 +591,7 @@ fun LivePill(
     Row(
         modifier
             .height(height)
-            .clip(CircleShape)
+            .clip(PureTvTheme.shapes.pillShape)
             .background(c.live)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -624,7 +622,7 @@ fun ShieldPill(
     Row(
         modifier
             .height(height)
-            .clip(CircleShape)
+            .clip(PureTvTheme.shapes.pillShape)
             .background(c.tertiaryContainer)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -637,7 +635,7 @@ fun ShieldPill(
 
 /**
  * Small numeric badge: unread mentions, live-follow count on the nav rail. A new count
- * rolls in (see [AnimatedCountText]) inside the pill, which clips it and eases its width.
+ * rolls in (see [AnimatedCountText]) inside the badge, which clips it and eases its width.
  */
 @Composable
 fun CountBadge(text: String, modifier: Modifier = Modifier) {
@@ -647,7 +645,7 @@ fun CountBadge(text: String, modifier: Modifier = Modifier) {
         style = PureTvType.dataSmall,
         color = c.onErrorContainer,
         modifier = modifier
-            .clip(CircleShape)
+            .clip(PureTvTheme.shapes.pillShape)
             .background(c.errorContainer)
             .padding(horizontal = 8.dp, vertical = 2.dp),
     )
@@ -656,8 +654,7 @@ fun CountBadge(text: String, modifier: Modifier = Modifier) {
 // ── Cards & containers ─────────────────────────────────────────────────────────
 
 /**
- * The standard content card: a tonal container that rounds out and lifts on
- * hover. Content goes inside the padding; artwork should be clipped to
+ * The standard content card: a tonal container that lifts on hover. Content goes inside the padding; artwork should be clipped to
  * `PureTvTheme.shapes.thumbShape` by the caller.
  */
 @Composable
@@ -783,9 +780,9 @@ fun ExpressiveSwitch(
     Box(
         modifier
             .size(width = 56.dp, height = 32.dp)
-            .clip(CircleShape)
+            .clip(PureTvTheme.shapes.pillShape)
             .background(track)
-            .then(if (checked) Modifier else Modifier.border(2.dp, c.outline, CircleShape))
+            .then(if (checked) Modifier else Modifier.border(2.dp, c.outline, PureTvTheme.shapes.pillShape))
             .hoverable(interaction)
             .handCursor()
             .clickable(interactionSource = interaction, indication = null) { onCheckedChange(!checked) },
@@ -795,7 +792,7 @@ fun ExpressiveSwitch(
                 .align(Alignment.CenterStart)
                 .padding(start = thumbStart.coerceAtLeast(0.dp))
                 .size(thumbSize.coerceAtLeast(0.dp))
-                .clip(CircleShape)
+                .clip(PureTvTheme.shapes.pillShape)
                 .background(if (checked) c.onPrimary else c.outline),
         )
     }
@@ -811,7 +808,7 @@ fun ExpressiveDivider(modifier: Modifier = Modifier) {
 // ── Slider ─────────────────────────────────────────────────────────────────────
 
 /**
- * The one slider shape in the app: a 16dp fully rounded track, a primary fill, and
+ * The one slider shape in the app: a 16dp track, a primary fill, and
  * a tall narrow thumb that sits in a gap punched through the track.
  *
  * Hand drawn rather than built on Material 3's `Slider`, whose track/thumb slots

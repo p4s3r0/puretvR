@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -432,7 +431,6 @@ fun MultiViewContent(
 }
 
 private val CHAT_WIDTH = 392.dp
-private val CHAT_RADIUS = 24.dp
 
 @Composable
 private fun MultiChatColumn(
@@ -477,7 +475,7 @@ private fun MultiChatColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(64.dp)
-                .clip(RoundedCornerShape(CHAT_RADIUS))
+                .clip(PureTvTheme.shapes.mdShape)
                 .background(c.surfaceContainer)
                 .padding(start = 20.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -505,7 +503,7 @@ private fun MultiChatColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(CHAT_RADIUS))
+                .clip(PureTvTheme.shapes.mdShape)
                 .background(c.surfaceContainer),
         ) {
             CompositionLocalProvider(
@@ -768,7 +766,7 @@ private fun MultiTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(64.dp)
-            .clip(RoundedCornerShape(24.dp))
+            .clip(PureTvTheme.shapes.mdShape)
             .background(c.surfaceContainer)
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -861,7 +859,7 @@ private fun AddChannelPanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(PureTvTheme.shapes.mdShape)
             .background(c.surfaceContainer)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -879,7 +877,7 @@ private fun AddChannelPanel(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(PureTvTheme.shapes.mdShape)
                     .background(c.surfaceHigh)
                     .padding(horizontal = 20.dp),
                 contentAlignment = Alignment.CenterStart,
@@ -931,7 +929,7 @@ private fun AddChannelPanel(
                     candidates.forEach { row ->
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(24.dp))
+                                .clip(PureTvTheme.shapes.mdShape)
                                 .background(c.surfaceHigh)
                                 .clickable { onAdd(row.login) }
                                 .padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),

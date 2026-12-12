@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -352,7 +351,7 @@ private fun PoppedStreamWindow(
                             if (tile.isVod) PopoutShortcuts.VOD_HINT else PopoutShortcuts.HINT,
                             style = MaterialTheme.typography.labelSmall,
                             color = c.onSurface,
-                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(c.surfaceHigh).padding(8.dp),
+                            modifier = Modifier.clip(PureTvTheme.shapes.mdShape).background(c.surfaceHigh).padding(8.dp),
                         )
                     },
                     modifier = Modifier.weight(1f),
