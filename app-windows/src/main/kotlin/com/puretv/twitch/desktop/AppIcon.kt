@@ -5,16 +5,10 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
 
-/**
- * The window icon: the PureTV circle, the same artwork as the installers' icons
- * (packaging/icon.icns and icon.png, resources/icon.ico).
- */
+/** The desktop launcher artwork at window size. */
 fun createAppIcon(): BitmapPainter = loadIcon("app-icon.png")
 
-/**
- * The tray icon: the "P" with its play button, without the "tv", which can't be
- * read at tray size (16 to 24 pixels on Windows).
- */
+/** The desktop launcher artwork at tray size. */
 fun createTrayIcon(): BitmapPainter = loadIcon("tray-icon.png")
 
 private fun loadIcon(name: String): BitmapPainter {

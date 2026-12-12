@@ -1,6 +1,7 @@
 """Renders the desktop icons (.ico, .icns, .png, window and tray PNGs) and the
-Android TV banner from brand.py. Needs Google Chrome (headless, to draw the SVG),
-ImageMagick 7 (`magick`) and, for the .icns, macOS's `iconutil`."""
+Android TV banner. Desktop icons use the LIVE badge SVG. The TV banner uses
+brand.py and headless Chrome. Rendering needs ImageMagick 7 and, for the .icns,
+macOS's iconutil."""
 import pathlib, shutil, subprocess, sys, tempfile
 from brand import *
 
@@ -19,31 +20,35 @@ def shoot(html: str, out: pathlib.Path, w: int, h: int):
                     "--allow-file-access-from-files", "--virtual-time-budget=4000", "--default-background-color=00000000",
                     f"--window-size={w},{h}", f"--screenshot={out}", page.as_uri()], check=True, capture_output=True)
 
-def svg_png(svg: str, name: str) -> pathlib.Path:
-    src = work / f"{name}.svg"; src.write_text(svg); out = work / f"{name}.png"
-    shoot(f"<html><body style='margin:0;background:transparent'><img src='{src.as_uri()}' width=1024 height=1024 style='display:block'></body></html>", out, 1024, 1024)
-    return out
-
 def resize(src, size, dst):
-    subprocess.run(["magick", str(src), "-filter", "Lanczos", "-resize", f"{size}x{size}", "-strip", f"PNG32:{dst}"], check=True)
+    subprocess.run(["magick", "-background", "none", str(src), "-filter", "Lanczos",
+                    "-resize", f"{size}x{size}", "-strip", f"PNG32:{dst}"], check=True)
 
-win = svg_png(icon_svg(diameter=944), "win")
-win_small = svg_png(icon_svg(diameter=1000, tv=False), "win_small")
-mac = svg_png(icon_svg(diameter=824, outer_shadow=True), "mac")
-
-res = ROOT / "app-windows/src/main/resources"; pack = ROOT / "app-windows/packaging"
+desktop_icon = pathlib.Path(__file__).with_name("desktop-live.svg")
+res = ROOT / "app-windows/src/main/resources"
+pack = ROOT / "app-windows/packaging"
 sizes = []
 for s in (16, 20, 24, 32, 40, 48, 64, 128, 256):
-    p = work / f"ico{s}.png"; resize(win_small if s <= 24 else win, s, p); sizes.append(str(p))
+    p = work / f"ico{s}.png"
+    resize(desktop_icon, s, p)
+    sizes.append(str(p))
 subprocess.run(["magick", *sizes, str(res / "icon.ico")], check=True)
-resize(win, 256, res / "app-icon.png"); resize(win_small, 64, res / "tray-icon.png"); resize(win, 512, pack / "icon.png")
-iconset = work / "PureTV.iconset"; iconset.mkdir()
+resize(desktop_icon, 256, res / "app-icon.png")
+resize(desktop_icon, 64, res / "tray-icon.png")
+resize(desktop_icon, 512, pack / "icon.png")
+iconset = work / "PureTV.iconset"
+iconset.mkdir()
 for s in (16, 32, 128, 256, 512):
-    resize(mac, s, iconset / f"icon_{s}x{s}.png"); resize(mac, s * 2, iconset / f"icon_{s}x{s}@2x.png")
+    resize(desktop_icon, s, iconset / f"icon_{s}x{s}.png")
+    resize(desktop_icon, s * 2, iconset / f"icon_{s}x{s}@2x.png")
 if shutil.which("iconutil"):
     subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(pack / "icon.icns")], check=True)
 else:
     print("iconutil not found (not macOS): icon.icns left as it was", file=sys.stderr)
+
+if sys.argv[1:] == ["--desktop-only"]:
+    shutil.rmtree(work)
+    sys.exit(0)
 
 # Android TV banner, 640x360 for xxxhdpi and 320x180 for xhdpi: the P mark standing in
 # for the first letter of the wordmark, so it reads "PureTV". The mark is sized to the

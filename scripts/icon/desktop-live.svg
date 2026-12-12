@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>Free Twitch LIVE badge</title>
+  <path fill="#9146FF" d="M27 18h80l9 9v80l-9 9H27l-9-9V27z"/>
+  <path fill="#FFFFFF" stroke="#000000" stroke-width="2" d="M22 11h78l9 9v78l-9 9H22l-9-9V20z"/>
+  <path fill="#9146FF" d="M24 30h19v19H24z"/>
+  <g fill="#000000" aria-label="LIVE">
+    <path d="M24 55h7v17h10v7H24z"/>
+    <path d="M44 55h14v6h-4v12h4v6H44v-6h4V61h-4z"/>
+    <path d="M61 55h6v10h2v4h4v-4h2V55h6v14h-3v5h-4v5h-6v-5h-4v-5h-3z"/>
+    <path d="M84 55h17v6H90v3h8v6h-8v3h11v6H84z"/>
+  </g>
+</svg>

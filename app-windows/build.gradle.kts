@@ -269,8 +269,7 @@ compose.desktop {
             vendor = "PureTV for Twitch"
 
             windows {
-                // icon.ico holds 16 to 256 px; the smallest sizes show the "P" alone.
-                // Built from the artwork in scripts/icon (see its README).
+                // Multi-resolution icon built from scripts/icon/desktop-live.svg.
                 iconFile.set(project.file("src/main/resources/icon.ico"))
                 menuGroup = "PureTV for Twitch"
                 // PRODUCTION UPGRADE GUID — DO NOT CHANGE.
