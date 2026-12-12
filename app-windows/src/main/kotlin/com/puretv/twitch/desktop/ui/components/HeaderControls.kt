@@ -61,6 +61,9 @@ internal fun ProfileMenu(
     signedIn: Boolean,
     onSettings: () -> Unit,
     onAccount: () -> Unit,
+    railExpanded: Boolean,
+    onToggleRail: () -> Unit,
+    onNewWindow: () -> Unit,
 ) {
     val c = PureTvTheme.colors
     var open by remember { mutableStateOf(false) }
@@ -84,12 +87,34 @@ internal fun ProfileMenu(
             DropdownMenuItem(
                 text = { Text("Settings") },
                 leadingIcon = { Icon(ExpressiveIcons.SettingsOutlined, null) },
-                onClick = { open = false; onSettings() },
+                onClick = {
+                    open = false
+                    onSettings()
+                },
             )
             DropdownMenuItem(
                 text = { Text(if (signedIn) "Account" else "Sign in") },
                 leadingIcon = { Icon(ExpressiveIcons.AccountOutlined, null) },
-                onClick = { open = false; onAccount() },
+                onClick = {
+                    open = false
+                    onAccount()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(if (railExpanded) "Collapse sidebar" else "Expand sidebar") },
+                leadingIcon = { Icon(ExpressiveIcons.Menu, null) },
+                onClick = {
+                    open = false
+                    onToggleRail()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("New window") },
+                leadingIcon = { Icon(ExpressiveIcons.OpenInNew, null) },
+                onClick = {
+                    open = false
+                    onNewWindow()
+                },
             )
         }
     }

@@ -43,6 +43,14 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Crop169
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
@@ -116,6 +124,15 @@ object ExpressiveIcons {
     val Expand: ImageVector = Icons.Filled.OpenInFull
     val Emote: ImageVector = Icons.Filled.Mood
     val Send: ImageVector = Icons.AutoMirrored.Filled.Send
+
+    val PlayerAudioLevels: ImageVector = Icons.Outlined.GraphicEq
+    val PlayerMute: ImageVector = Icons.AutoMirrored.Outlined.VolumeOff
+    val PlayerVolume: ImageVector = Icons.AutoMirrored.Outlined.VolumeUp
+    val PlayerChat: ImageVector = Icons.AutoMirrored.Outlined.Chat
+    val PlayerTheater: ImageVector = Icons.Outlined.Crop169
+    val PlayerMini: ImageVector = Icons.Outlined.PictureInPictureAlt
+    val PlayerFullscreen: ImageVector = Icons.Outlined.Fullscreen
+    val PlayerFullscreenExit: ImageVector = Icons.Outlined.FullscreenExit
 
     // Status / layout
     val Shield: ImageVector = Icons.Filled.Shield

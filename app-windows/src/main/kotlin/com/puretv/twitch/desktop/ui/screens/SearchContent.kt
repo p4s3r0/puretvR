@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.puretv.twitch.core.api.ChannelSearchResult
+import com.puretv.twitch.desktop.platform.ShortcutKey
 import com.puretv.twitch.desktop.ui.SearchViewModel
 import com.puretv.twitch.desktop.ui.components.Avatar
 import com.puretv.twitch.desktop.ui.components.EditorialEmptyState
@@ -242,6 +243,17 @@ internal fun SearchField(
                 cursorBrush = SolidColor(c.primary),
                 modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
                     .semantics { contentDescription = "Search streams and categories" },
+            )
+        }
+
+        if (query.isEmpty()) {
+            Text(
+                if (ShortcutKey.label() == "Cmd") "⌘ K" else "Ctrl K",
+                color = c.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                modifier = Modifier.border(1.dp, c.outlineVariant, PureTvTheme.shapes.smShape)
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
             )
         }
 

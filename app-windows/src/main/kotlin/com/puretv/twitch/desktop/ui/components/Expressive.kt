@@ -805,6 +805,19 @@ fun ExpressiveDivider(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().height(1.dp).background(PureTvTheme.colors.outlineVariant))
 }
 
+/** Small, flat action for the live and VOD control bars. */
+@Composable
+internal fun PlayerIconButton(icon: ImageVector, label: String, onClick: () -> Unit, active: Boolean = false) {
+    ExpressiveIconButton(
+        icon = icon,
+        contentDescription = label,
+        onClick = onClick,
+        boxSize = 30.dp,
+        iconSize = 17.dp,
+        tint = if (active) PureTvTheme.colors.primary else PureTvTheme.colors.onSurfaceVariant,
+    )
+}
+
 // ── Slider ─────────────────────────────────────────────────────────────────────
 
 /**
@@ -829,13 +842,16 @@ fun ExpressiveSlider(
     onValueChangeFinished: (() -> Unit)? = null,
     enabled: Boolean = true,
     containerColor: Color? = null,
+    compact: Boolean = false,
 ) {
     val c = PureTvTheme.colors
     val shape = PureTvTheme.shapes.pillShape
     val gapColor = containerColor ?: c.surfaceContainer
     val fraction = value.coerceIn(0f, 1f)
-    val thumbWidth = 6.dp
-    val gapWidth = 14.dp
+    val thumbWidth = if (compact) 3.dp else 6.dp
+    val gapWidth = if (compact) 7.dp else 14.dp
+    val trackHeight = if (compact) 4.dp else 16.dp
+    val thumbHeight = if (compact) 13.dp else 28.dp
     // Callers pass a new lambda on every recomposition, and each value change recomposes. Keying
     // the gesture on the lambdas would restart it after the first step and cancel the drag, so
     // the gesture keeps running and reads the newest lambdas through these.
@@ -869,7 +885,7 @@ fun ExpressiveSlider(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(16.dp)
+                .height(trackHeight)
                 .clip(shape)
                 .background(c.surfaceHighest),
         ) {
@@ -890,13 +906,13 @@ fun ExpressiveSlider(
         Box(
             Modifier
                 .padding(start = (thumbCentre - gapWidth / 2).coerceAtLeast(0.dp))
-                .size(width = gapWidth, height = 28.dp)
+                .size(width = gapWidth, height = thumbHeight)
                 .background(gapColor),
         )
         Box(
             Modifier
                 .padding(start = (thumbCentre - thumbWidth / 2).coerceAtLeast(0.dp))
-                .size(width = thumbWidth, height = 28.dp)
+                .size(width = thumbWidth, height = thumbHeight)
                 .clip(shape)
                 .background(c.primary),
         )

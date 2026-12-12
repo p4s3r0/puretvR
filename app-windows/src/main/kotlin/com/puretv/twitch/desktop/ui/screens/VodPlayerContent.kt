@@ -85,6 +85,7 @@ import com.puretv.twitch.desktop.ui.components.ChatMessageRow
 import com.puretv.twitch.desktop.ui.components.ExpressiveButton
 import com.puretv.twitch.desktop.ui.components.ExpressiveButtonSize
 import com.puretv.twitch.desktop.ui.components.ExpressiveButtonStyle
+import com.puretv.twitch.desktop.ui.components.PlayerIconButton
 import com.puretv.twitch.desktop.ui.components.ExpressiveIconButton
 import com.puretv.twitch.desktop.ui.components.ExpressiveIcons
 import com.puretv.twitch.desktop.ui.components.ExpressiveSlider
@@ -575,14 +576,13 @@ private fun VodControls(
     val state by viewModel.state.collectAsState()
     val status by viewModel.status.collectAsState()
     val c = PureTvTheme.colors
-    val shapes = PureTvTheme.shapes
 
     Column(
         Modifier
             .fillMaxWidth()
             .clip(PureTvTheme.shapes.mdShape)
             .background(if (floating) Color.Transparent else c.surfaceContainer)
-            .padding(horizontal = if (floating) 20.dp else 16.dp),
+            .padding(horizontal = if (floating) 12.dp else 6.dp),
     ) {
         state.resumeOfferMs?.let { at ->
             Row(
@@ -613,78 +613,44 @@ private fun VodControls(
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth().height(80.dp),
+            modifier = Modifier.fillMaxWidth().height(40.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            val playInteraction = remember { MutableInteractionSource() }
-            Box(
-                modifier = Modifier
-                    .size(width = 64.dp, height = 56.dp)
-                    .expressiveClickable(
-                        interaction = playInteraction,
-                        onClick = viewModel::togglePlayPause,
-                        restRadius = PureTvTheme.shapes.sm,
-                        hoverRadius = shapes.thumb,
-                        color = c.primary,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    if (status.isPlaying) ExpressiveIcons.Pause else ExpressiveIcons.Play,
-                    contentDescription = if (status.isPlaying) "Pause" else "Play",
-                    tint = c.onPrimary,
-                    modifier = Modifier.size(26.dp),
-                )
-            }
+            PlayerIconButton(
+                if (status.isPlaying) ExpressiveIcons.Pause else ExpressiveIcons.Play,
+                if (status.isPlaying) "Pause" else "Play",
+                viewModel::togglePlayPause,
+                active = true,
+            )
 
-            ExpressiveIconButton(
-                icon = if (status.isMuted || status.volume == 0) ExpressiveIcons.VolumeOff else ExpressiveIcons.VolumeUp,
-                contentDescription = if (status.isMuted) "Unmute" else "Mute",
-                onClick = viewModel::toggleMute,
-                style = ExpressiveButtonStyle.Tonal,
-                boxSize = 52.dp,
-                iconSize = 22.dp,
+            val muted = status.isMuted || status.volume == 0
+            PlayerIconButton(
+                if (muted) ExpressiveIcons.PlayerMute else ExpressiveIcons.PlayerVolume,
+                if (muted) "Unmute" else "Mute",
+                viewModel::toggleMute,
             )
             ExpressiveSlider(
                 value = status.volume / 100f,
                 onValueChange = { viewModel.setVolume((it * 100f).roundToInt()) },
-                modifier = Modifier.width(110.dp),
+                modifier = Modifier.width(72.dp),
+                compact = true,
             )
 
-            Text(formatTimecode(shown), style = PureTvType.data, color = c.onSurfaceVariant)
+            Text(formatTimecode(shown), style = PureTvType.dataSmall, color = c.onSurfaceVariant)
             ExpressiveSlider(
                 value = (shown.toFloat() / duration.toFloat()).coerceIn(0f, 1f),
                 onValueChange = { f -> dragMs = (f * duration).toLong() },
-                onValueChangeFinished = { dragMs?.let { viewModel.seekTo(it) }; dragMs = null },
+                onValueChangeFinished = {
+                    dragMs?.let { viewModel.seekTo(it) }
+                    dragMs = null
+                },
                 enabled = status.isSeekable,
                 modifier = Modifier.weight(1f),
+                compact = true,
             )
-            Text(formatTimecode(status.durationMs), style = PureTvType.data, color = c.onSurfaceVariant)
-
-            Box(Modifier.size(56.dp).clip(shapes.pillShape).background(c.surfaceHigh)) {
-                val settingsInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .expressiveClickable(
-                            interaction = settingsInteraction,
-                            onClick = onToggleSettings,
-                            restRadius = 0.dp,
-                            hoverRadius = 0.dp,
-                            color = Color.Transparent,
-                            hoverColor = c.surfaceHighest,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        ExpressiveIcons.Settings,
-                        contentDescription = "Playback settings",
-                        tint = if (settingsOpen) c.primary else c.onSurfaceVariant,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-            }
+            Text(formatTimecode(status.durationMs), style = PureTvType.dataSmall, color = c.onSurfaceVariant)
+            PlayerIconButton(ExpressiveIcons.SettingsOutlined, "Playback settings", onToggleSettings, active = settingsOpen)
         }
     }
 }

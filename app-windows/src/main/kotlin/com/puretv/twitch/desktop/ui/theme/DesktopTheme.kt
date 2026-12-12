@@ -79,14 +79,14 @@ data class PureTvDesktopColors(
     // Lines.
     val outline: Color,
     val outlineVariant: Color,
-    // Error / LIVE. The mockup uses the error container as the LIVE badge fill.
+    // Error roles for validation and recovery.
     val error: Color,
     val errorContainer: Color,
     val onErrorContainer: Color,
 ) {
-    /** LIVE badge fill + ink. Aliased so call sites read by intent, not by role. */
-    val live: Color get() = errorContainer
-    val onLive: Color get() = onErrorContainer
+    /** Live status uses the same red and white in both themes. */
+    val live: Color get() = Color(0xFFBD1834)
+    val onLive: Color get() = Color.White
 
     /** The scrim that lets white text sit on arbitrary thumbnail artwork. */
     /**

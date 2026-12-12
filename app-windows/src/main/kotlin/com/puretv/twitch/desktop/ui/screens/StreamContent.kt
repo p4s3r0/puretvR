@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -69,7 +70,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -154,6 +154,7 @@ import com.puretv.twitch.desktop.ui.components.EmoteGlyph
 import com.puretv.twitch.desktop.ui.components.ExpressiveButton
 import com.puretv.twitch.desktop.ui.components.ExpressiveButtonSize
 import com.puretv.twitch.desktop.ui.components.ExpressiveButtonStyle
+import com.puretv.twitch.desktop.ui.components.PlayerIconButton
 import com.puretv.twitch.desktop.ui.components.ExpressiveIconButton
 import com.puretv.twitch.desktop.ui.components.AlertBell
 import com.puretv.twitch.desktop.ui.components.rememberAlertBell
@@ -1097,174 +1098,48 @@ private fun PlaybackControls(
 ) {
     val c = PureTvTheme.colors
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(60.dp)
-            .clip(RoundedCornerShape(radius))
+        modifier = Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(radius))
             .background(if (floating) Color.Transparent else c.surfaceContainer)
-            .padding(horizontal = if (floating) 16.dp else 12.dp),
+            .padding(horizontal = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        PlayPauseButton(isPlaying = isPlaying, onClick = onTogglePlayPause)
-        VolumeButton(isMuted = isMuted || volume == 0, onClick = onToggleMute)
+        PlayerIconButton(
+            if (isPlaying) ExpressiveIcons.Pause else ExpressiveIcons.Play,
+            if (isPlaying) "Pause" else "Play",
+            onTogglePlayPause,
+            active = true,
+        )
+        val muted = isMuted || volume == 0
+        PlayerIconButton(
+            if (muted) ExpressiveIcons.PlayerMute else ExpressiveIcons.PlayerVolume,
+            if (muted) "Unmute" else "Mute",
+            onToggleMute,
+        )
         ExpressiveSlider(
             value = volume / 100f,
             onValueChange = { onVolumeChange((it * 100f).roundToInt()) },
-            modifier = Modifier.width(150.dp).padding(horizontal = 10.dp),
+            modifier = Modifier.weight(0.35f, fill = false).widthIn(max = 88.dp),
+            compact = true,
         )
         Spacer(Modifier.weight(1f))
-        LivePill()
-        Spacer(Modifier.width(8.dp))
-        ConnectedControlsGroup(
-            settingsOpen = settingsOpen,
-            isChatOpen = isChatOpen,
-            mode = mode,
-            audioNormalizer = audioNormalizer,
-            onToggleAudioNormalizer = onToggleAudioNormalizer,
-            onToggleSettings = onToggleSettings,
-            onToggleChat = onToggleChat,
-            onToggleTheater = onToggleTheater,
-            onToggleFullscreen = onToggleFullscreen,
-            onToggleMini = onToggleMini,
-        )
-    }
-}
-
-/** Filled primary pill; morphs 28→14dp radius on hover and compresses on press. */
-@Composable
-private fun PlayPauseButton(isPlaying: Boolean, onClick: () -> Unit) {
-    val c = PureTvTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .width(64.dp)
-            .height(56.dp)
-            .expressiveClickable(
-                interaction = interaction,
-                onClick = onClick,
-                restRadius = PureTvTheme.shapes.sm,
-                hoverRadius = PureTvTheme.shapes.sm,
-                color = c.primary,
-            ),
-    ) {
-        Icon(
-            if (isPlaying) ExpressiveIcons.Pause else ExpressiveIcons.Play,
-            contentDescription = if (isPlaying) "Pause" else "Play",
-            tint = c.onPrimary,
-            modifier = Modifier.size(26.dp),
-        )
-    }
-}
-
-@Composable
-private fun VolumeButton(isMuted: Boolean, onClick: () -> Unit) {
-    val c = PureTvTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(width = 52.dp, height = 56.dp)
-            .expressiveClickable(
-                interaction = interaction,
-                onClick = onClick,
-                restRadius = PureTvTheme.shapes.sm,
-                hoverRadius = PureTvTheme.shapes.sm,
-                color = c.surfaceHigh,
-                hoverColor = c.surfaceHighest,
-            ),
-    ) {
-        Icon(
-            if (isMuted) ExpressiveIcons.VolumeOff else ExpressiveIcons.VolumeUp,
-            contentDescription = if (isMuted) "Unmute" else "Mute",
-            tint = c.onSurface,
-            modifier = Modifier.size(24.dp),
-        )
-    }
-}
-
-/** The welded audio/quality/settings/chat/theater/fullscreen cluster: one 28dp-radius bar,
- *  1dp outlineVariant dividers between square segments. The segments themselves
- *  never round; only the group's outer silhouette does. */
-@Composable
-private fun ConnectedControlsGroup(
-    settingsOpen: Boolean,
-    isChatOpen: Boolean,
-    mode: PlayerMode,
-    audioNormalizer: Boolean,
-    onToggleAudioNormalizer: () -> Unit,
-    onToggleSettings: () -> Unit,
-    onToggleChat: () -> Unit,
-    onToggleTheater: () -> Unit,
-    onToggleFullscreen: () -> Unit,
-    onToggleMini: () -> Unit,
-) {
-    val c = PureTvTheme.colors
-    Row(
-        modifier = Modifier
-            .height(56.dp)
-            .clip(PureTvTheme.shapes.mdShape)
-            .background(c.surfaceHigh),
-    ) {
-        // "Even out loud and quiet audio" (A): lit while it is on, like chat and theater.
-        // The sliders glyph reads as audio levels; the icon pack has no compressor symbol.
-        ControlsGroupButton(
-            ExpressiveIcons.Tune,
+        LivePill(height = 18.dp)
+        Spacer(Modifier.width(4.dp))
+        PlayerIconButton(
+            ExpressiveIcons.PlayerAudioLevels,
             if (audioNormalizer) "Stop evening out audio" else "Even out loud and quiet audio",
             onToggleAudioNormalizer,
-            tint = if (audioNormalizer) c.primary else null,
+            active = audioNormalizer,
         )
-        GroupDivider()
-        // No dedicated quick-quality flow exists in the ViewModel: resolution lives
-        // inside the same combined playback menu the gear opens, so this is a second
-        // entry point into that one menu rather than a distinct feature.
-        ControlsGroupButton(ExpressiveIcons.Quality, "Quality", onToggleSettings)
-        GroupDivider()
-        ControlsGroupButton(ExpressiveIcons.Settings, "Playback settings", onToggleSettings, tint = if (settingsOpen) c.primary else null)
-        GroupDivider()
-        ControlsGroupButton(ExpressiveIcons.Chat, "Toggle chat", onToggleChat, tint = if (isChatOpen) c.primary else null)
-        GroupDivider()
-        ControlsGroupButton(ExpressiveIcons.AspectRatio, "Theater mode", onToggleTheater, tint = if (mode == PlayerMode.THEATER) c.primary else null)
-        GroupDivider()
-        ControlsGroupButton(ExpressiveIcons.MiniPlayer, "Mini player", onToggleMini)
-        GroupDivider()
-        ControlsGroupButton(
-            icon = if (mode == PlayerMode.FULLSCREEN) ExpressiveIcons.FullscreenExit else ExpressiveIcons.Fullscreen,
-            contentDescription = "Fullscreen",
-            onClick = onToggleFullscreen,
+        PlayerIconButton(ExpressiveIcons.SettingsOutlined, "Playback settings", onToggleSettings, active = settingsOpen)
+        PlayerIconButton(ExpressiveIcons.PlayerChat, "Toggle chat", onToggleChat, active = isChatOpen)
+        PlayerIconButton(ExpressiveIcons.PlayerTheater, "Theater mode", onToggleTheater, active = mode == PlayerMode.THEATER)
+        PlayerIconButton(ExpressiveIcons.PlayerMini, "Mini player", onToggleMini)
+        PlayerIconButton(
+            if (mode == PlayerMode.FULLSCREEN) ExpressiveIcons.PlayerFullscreenExit else ExpressiveIcons.PlayerFullscreen,
+            if (mode == PlayerMode.FULLSCREEN) "Exit fullscreen" else "Fullscreen",
+            onToggleFullscreen,
         )
-    }
-}
-
-@Composable
-private fun GroupDivider() {
-    Box(Modifier.width(1.dp).fillMaxHeight().background(PureTvTheme.colors.outlineVariant))
-}
-
-@Composable
-private fun ControlsGroupButton(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-    tint: Color? = null,
-) {
-    val c = PureTvTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(56.dp)
-            .expressiveClickable(
-                interaction = interaction,
-                onClick = onClick,
-                restRadius = 0.dp,
-                hoverRadius = 0.dp,
-                color = Color.Transparent,
-                hoverColor = c.surfaceHighest,
-            ),
-    ) {
-        Icon(icon, contentDescription = contentDescription, tint = tint ?: c.onSurface, modifier = Modifier.size(24.dp))
     }
 }
 

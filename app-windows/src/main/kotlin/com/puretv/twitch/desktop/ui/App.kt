@@ -90,7 +90,6 @@ import com.puretv.twitch.desktop.ui.components.ContextMenuHost
 import com.puretv.twitch.desktop.ui.components.ContextMenuPopup
 import com.puretv.twitch.desktop.ui.components.LocalContextMenuHost
 import com.puretv.twitch.desktop.ui.components.CountBadge
-import com.puretv.twitch.desktop.ui.components.ExpressiveIconButton
 import com.puretv.twitch.desktop.ui.components.ExpressiveIcons
 import com.puretv.twitch.desktop.ui.components.FollowedRail
 import com.puretv.twitch.desktop.ui.components.UpdateBanner
@@ -350,14 +349,23 @@ fun App(
                 registry.attach(windowId, host)
                 onDispose { registry.detach(windowId, host) }
             }
-            // Ctrl+N opens another window. Only the window that has the keyboard answers.
+            // Window shortcuts are handled only by the window that has focus.
             DisposableEffect(awtWindow) {
                 val dispatcher = KeyEventDispatcher { e ->
-                    if (e.id != KeyEvent.KEY_PRESSED || e.keyCode != KeyEvent.VK_N || !ShortcutKey.isDown(e) || e.isAltDown || e.isShiftDown) {
+                    if (e.id != KeyEvent.KEY_PRESSED || !ShortcutKey.isDown(e) || e.isAltDown || e.isShiftDown) {
                         return@KeyEventDispatcher false
                     }
                     if (!AppWindows.handlesKeys(awtWindow)) return@KeyEventDispatcher false
-                    openInNewWindow(WindowDestination.Home)
+                    when (e.keyCode) {
+                        KeyEvent.VK_N -> openInNewWindow(WindowDestination.Home)
+                        KeyEvent.VK_K -> {
+                            shell.exitImmersive()
+                            destination = Destination.SEARCH
+                            route = Route.Top
+                            requestSearchFocus = true
+                        }
+                        else -> return@KeyEventDispatcher false
+                    }
                     true
                 }
                 val kfm = KeyboardFocusManager.getCurrentKeyboardFocusManager()
@@ -683,8 +691,12 @@ private fun CustomTitleBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .background(c.surfaceLowest),
+            .height(54.dp)
+            .background(c.surfaceLow)
+            .drawBehind {
+                val line = 1.dp.toPx()
+                drawLine(c.outlineVariant, Offset(0f, size.height - line / 2), Offset(size.width, size.height - line / 2), strokeWidth = line)
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Drag zone, filling available width to the left of the window buttons.
@@ -807,34 +819,25 @@ private fun CustomTitleBar(
             }
         }
 
-        Box(Modifier.weight(1.7f).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.weight(1.7f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
             SearchField(query, onQueryChange, searchFocus, Modifier.widthIn(max = 354.dp))
         }
-        Spacer(Modifier.weight(0.5f))
-        ExpressiveIconButton(
-            icon = ExpressiveIcons.Menu,
-            contentDescription = if (railExpanded) "Collapse navigation" else "Expand navigation",
-            onClick = onToggleRail,
-            boxSize = 30.dp,
-            iconSize = 16.dp,
-        )
-        Spacer(Modifier.width(6.dp))
-        AppearanceSwitch(dark, onDarkChange)
-        Spacer(Modifier.width(9.dp))
-        ProfileMenu(profile, signedIn, onSettings, onAccount)
-        Spacer(Modifier.width(5.dp))
-
-        // Keep window controls outside the drag zone.
-        WinButton(onClick = onNewWindow) { NewWindowIcon() }
-        // macOS and Linux keep the system's own window buttons (see WindowChrome).
-        if (WindowChrome.customFrame()) {
-            WinButton(onClick = { shell.minimize() }) { MinimizeIcon() }
-            WinButton(onClick = { shell.toggleMaximize() }) { MaximizeIcon(shell.isMaximized) }
-            WinButton(onClick = onClose, isClose = true) {
-                Icon(ExpressiveIcons.Close, "Close", tint = PureTvTheme.colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        Row(
+            Modifier.weight(1f).padding(end = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppearanceSwitch(dark, onDarkChange)
+            ProfileMenu(profile, signedIn, onSettings, onAccount, railExpanded, onToggleRail, onNewWindow)
+            // macOS and Linux keep the system's window buttons.
+            if (WindowChrome.customFrame()) {
+                WinButton(onClick = { shell.minimize() }) { MinimizeIcon() }
+                WinButton(onClick = { shell.toggleMaximize() }) { MaximizeIcon(shell.isMaximized) }
+                WinButton(onClick = onClose, isClose = true) {
+                    Icon(ExpressiveIcons.Close, "Close", tint = c.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                }
             }
         }
-        Spacer(Modifier.width(8.dp))
     }
 }
 
@@ -883,19 +886,6 @@ private fun WinButton(onClick: () -> Unit, isClose: Boolean = false, content: @C
             ),
         contentAlignment = Alignment.Center,
     ) { content() }
-}
-
-/** A plus: open another PureTV window (Ctrl+N). */
-@Composable
-private fun NewWindowIcon() {
-    val color = PureTvTheme.colors.onSurfaceVariant
-    Box(
-        Modifier.size(14.dp).drawBehind {
-            val w = 1.5.dp.toPx()
-            drawLine(color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = w)
-            drawLine(color, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), strokeWidth = w)
-        },
-    )
 }
 
 @Composable
