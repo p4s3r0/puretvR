@@ -81,13 +81,13 @@ fun FollowedRail(
     val c = PureTvTheme.colors
     Column(modifier = modifier.fillMaxWidth()) {
         if (!state.isLoggedIn) {
-            Text("Live now".uppercase(), style = PureTvType.kicker, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 26.dp))
+            Text("Live now".uppercase(), style = PureTvType.kicker, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 15.dp))
             Spacer(Modifier.height(10.dp))
             SignInPrompt(onSignIn)
             return@Column
         }
 
-        Text("Live now".uppercase(), style = PureTvType.kicker, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 26.dp))
+        Text("Live now".uppercase(), style = PureTvType.kicker, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 15.dp))
         Spacer(Modifier.height(10.dp))
 
         // Explicit loading bar while the first load (cold start OR just-signed-in) is in flight.
@@ -100,7 +100,7 @@ fun FollowedRail(
                 LinearProgressIndicator(
                     color = c.primary,
                     trackColor = c.outlineVariant,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 26.dp).height(2.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp).height(2.dp),
                 )
                 Spacer(Modifier.height(8.dp))
             }
@@ -110,7 +110,7 @@ fun FollowedRail(
         // user with hundreds of live/offline follows no longer measures+composes them all at
         // once when the rail or the Offline section expands. Bounded height comes from the
         // parent's Modifier.weight(1f), so this is a safe virtualization swap.
-        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp)) {
+        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 7.dp)) {
             val noData = state.live.isEmpty() && state.offline.isEmpty()
             when {
                 // Distinguish first-load-in-flight and load-failure from a genuinely
@@ -196,8 +196,8 @@ private fun FollowRowItem(row: FollowRow, alerts: Boolean, onClick: () -> Unit) 
                 hoverColor = c.surfaceHigh,
                 pressScale = PureTvMotion.CardPressScale,
             )
-            .padding(horizontal = 14.dp)
-            .height(48.dp),
+            .padding(horizontal = 8.dp)
+            .height(36.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -269,8 +269,8 @@ private fun OfflineToggleRow(expanded: Boolean, count: Int, onClick: () -> Unit)
                 hoverRadius = shapes.pillMorph,
                 hoverColor = c.surfaceHigh,
             )
-            .padding(horizontal = 14.dp)
-            .height(48.dp),
+            .padding(horizontal = 8.dp)
+            .height(36.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

@@ -19,6 +19,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -136,6 +137,7 @@ import com.puretv.twitch.desktop.ui.chat.scrollAnchor
 import com.puretv.twitch.desktop.ui.components.LocalStreamPrewarm
 import com.puretv.twitch.desktop.ui.components.PlayerGate
 import com.puretv.twitch.desktop.ui.components.PlayerOverlayContent
+import com.puretv.twitch.desktop.player.NativeLibs
 import com.puretv.twitch.desktop.ui.components.VideoOverlay
 import com.puretv.twitch.desktop.ui.components.VideoOverlayWindow
 import com.puretv.twitch.desktop.ui.components.anchoredBy
@@ -187,7 +189,7 @@ import java.awt.KeyEventDispatcher
 import java.awt.KeyboardFocusManager
 import java.awt.event.KeyEvent
 
-private val CHAT_WIDTH = 392.dp
+private val CHAT_WIDTH = 296.dp
 
 /** Chat's own three panels (header, message list, composer) stay rounded even
  *  when the player chrome goes edge-to-edge in theater/fullscreen: chat reads
@@ -282,13 +284,9 @@ private fun StreamScreen(
     val isChatOpen = shell.isChatOpen && !mini
     val c = PureTvTheme.colors
 
-    // The App shell itself collapses its own outer inset and pane rounding to 0 in
-    // THEATER/FULLSCREEN (see App.kt's paneCorner). Mirror that here so the player
-    // chrome goes fully edge-to-edge when immersive, and back into the "separate
-    // rounded cards" look the moment the user returns to DEFAULT. In one step, like
-    // the shell: easing the padding would resize the video surface on every frame.
+    // Keep immersive playback edge to edge without resizing the video on each animation frame.
     val immersive = mode != PlayerMode.DEFAULT
-    val groundPad = if (immersive) 0.dp else 8.dp
+    val groundPad = if (immersive) 0.dp else 6.dp
     val panelRadius = if (immersive) 0.dp else PureTvTheme.shapes.md
 
     // Chat takes or gives back its width in one step (see PureTvMotion.sidePanelSize),
@@ -586,12 +584,12 @@ private fun StreamScreen(
     NativePointerActivity(enabled = !mini && (mode != PlayerMode.DEFAULT || sleep.ui.running)) { resetControls() }
     val showControls = (controlsVisible || mode == PlayerMode.DEFAULT) && !mini
 
-    // The bars float over the video in a see-through window of their own (see
-    // VideoOverlay), so in theater and fullscreen they fade over the picture instead of
-    // squeezing it. The column below then holds only the video.
-    val overlaySupported = remember(myWindow) { myWindow != null && VideoOverlay.supportedOn(myWindow) }
+    // Callback video is drawn by Compose, so the controls can share its window.
+    // Only the heavyweight native video surface needs a separate transparent window.
+    val inlineOverlay = NativeLibs.callbackVideo() && !mini
+    val overlaySupported = remember(myWindow, inlineOverlay) { !inlineOverlay && myWindow != null && VideoOverlay.supportedOn(myWindow) }
     val overlayWindow = myWindow?.takeIf { overlaySupported && !mini }
-    val floatBars = overlayWindow != null && immersive
+    val floatBars = (inlineOverlay || overlayWindow != null) && immersive
     val videoAnchor = rememberScreenAnchor(overlayWindow)
     val holdBars = settingsMenuOpen || helpOpen
     LaunchedEffect(holdBars) {
@@ -683,25 +681,26 @@ private fun StreamScreen(
         ShortcutsSheet(visible = helpOpen)
     }
 
+    val playerOverlay: @Composable BoxScope.() -> Unit = {
+        PlayerOverlayContent(
+            floating = floatBars,
+            controlsVisible = controlsVisible,
+            buffering = playerStatus.isBuffering && state.playableUrl != null,
+            isPlaying = playerStatus.isPlaying,
+            onActivity = { if (immersive) resetControls() },
+            onHold = { held ->
+                controlsHeld = held || holdBars
+                resetControls()
+            },
+            onTogglePlayPause = viewModel::togglePlayPause,
+            onToggleFullscreen = toggleFullscreen,
+            topBar = { topBar(true) },
+            notices = { if (floatBars) playerPanels() },
+            controls = { playbackControls(true) },
+        )
+    }
     if (overlayWindow != null) {
-        VideoOverlayWindow(owner = overlayWindow, anchor = videoAnchor) {
-            PlayerOverlayContent(
-                floating = floatBars,
-                controlsVisible = controlsVisible,
-                buffering = playerStatus.isBuffering && state.playableUrl != null,
-                isPlaying = playerStatus.isPlaying,
-                onActivity = { if (immersive) resetControls() },
-                onHold = { held ->
-                    controlsHeld = held || holdBars
-                    resetControls()
-                },
-                onTogglePlayPause = viewModel::togglePlayPause,
-                onToggleFullscreen = toggleFullscreen,
-                topBar = { topBar(true) },
-                notices = { if (floatBars) playerPanels() },
-                controls = { playbackControls(true) },
-            )
-        }
+        VideoOverlayWindow(owner = overlayWindow, anchor = videoAnchor, content = playerOverlay)
     }
 
     Box(
@@ -774,6 +773,7 @@ private fun StreamScreen(
                                 style = MaterialTheme.typography.bodyLarge,
                             )
                         }
+                        if (inlineOverlay) playerOverlay()
                     }
 
                     if (!floatBars) playerPanels()
@@ -800,7 +800,7 @@ private fun StreamScreen(
             Spacer(Modifier.width(chatGap))
 
             // ── Chat panel ─────────────────────────────────────────────────────
-            // Width is 0 or 392dp; the card slides and fades inside it. clipToBounds()
+            // Width is 0 or CHAT_WIDTH; the card slides and fades inside it. clipToBounds()
             // keeps the slide inside the panel.
             // Outside the panel, so closing chat keeps the tab it was on.
             var chatTab by remember { mutableStateOf(ChatTab.Chat) }
@@ -988,12 +988,12 @@ private fun TopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(72.dp)
+            .height(56.dp)
             .clip(RoundedCornerShape(radius))
             .background(if (floating) Color.Transparent else c.surfaceContainer)
             .padding(start = if (floating) 16.dp else 8.dp, end = if (floating) 16.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (mode == PlayerMode.DEFAULT) {
             ExpressiveIconButton(
@@ -1099,7 +1099,7 @@ private fun PlaybackControls(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(80.dp)
+            .height(60.dp)
             .clip(RoundedCornerShape(radius))
             .background(if (floating) Color.Transparent else c.surfaceContainer)
             .padding(horizontal = if (floating) 16.dp else 12.dp),

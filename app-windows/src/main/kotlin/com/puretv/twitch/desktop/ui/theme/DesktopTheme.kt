@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
@@ -104,99 +105,42 @@ data class PureTvDesktopColors(
 
 // ── Palettes ───────────────────────────────────────────────────────────────────
 
-/**
- * A palette is a seed colour expanded into the full role set, the way Material
- * dynamic colour derives a scheme from a wallpaper. [seed] is shown in Settings
- * so the derivation is visible rather than magic.
- */
-enum class ThemeVariant(val key: String, val displayName: String, val seed: String) {
-    VIOLET_DUSK("dark", "Violet Dusk", "#7C5CDB"),
-    EMBER("ember", "Ember", "#B4501E"),
-    TEAL_DEEP("teal", "Teal Deep", "#0E6E63"),
-    AMOLED("amoled", "Pure Black", "#7C5CDB · true black"),
-    MIDNIGHT_FOREST("forest", "Midnight Forest", "#2E7D5B");
+enum class ThemeVariant(val key: String) {
+    DARK("dark"),
+    LIGHT("light");
 
     companion object {
-        /**
-         * Legacy keys from the pre-Expressive theme set still live in users'
-         * `settings.json`, so they are mapped onto their nearest new palette
-         * instead of silently resetting to the default.
-         */
-        fun fromKey(key: String): ThemeVariant = when (key) {
-            "indigo" -> VIOLET_DUSK
-            "charcoal" -> AMOLED
-            else -> entries.firstOrNull { it.key == key } ?: VIOLET_DUSK
-        }
+        // Old desktop palette keys all represented dark themes.
+        fun fromKey(key: String) = if (key == LIGHT.key) LIGHT else DARK
     }
 }
 
-val themeColors: Map<ThemeVariant, PureTvDesktopColors> = mapOf(
-    ThemeVariant.VIOLET_DUSK to PureTvDesktopColors(
-        primary = Color(0xFFCFBCFF), onPrimary = Color(0xFF371E73),
-        primaryContainer = Color(0xFF4F378B), onPrimaryContainer = Color(0xFFE9DDFF),
-        secondary = Color(0xFFCBC2DB), onSecondary = Color(0xFF332D41),
-        secondaryContainer = Color(0xFF4A4458), onSecondaryContainer = Color(0xFFE8DEF8),
-        tertiary = Color(0xFFEFB8C8), onTertiary = Color(0xFF4A2532),
-        tertiaryContainer = Color(0xFF633B48), onTertiaryContainer = Color(0xFFFFD8E4),
-        surface = Color(0xFF141218), onSurface = Color(0xFFE6E0E9), onSurfaceVariant = Color(0xFFCAC4D0),
-        surfaceLowest = Color(0xFF0F0D13), surfaceLow = Color(0xFF1D1B20),
-        surfaceContainer = Color(0xFF211F26), surfaceHigh = Color(0xFF2B2930), surfaceHighest = Color(0xFF36343B),
-        outline = Color(0xFF938F99), outlineVariant = Color(0xFF49454F),
-        error = Color(0xFFFFB4AB), errorContainer = Color(0xFF93000A), onErrorContainer = Color(0xFFFFDAD6),
+private val themeColors = mapOf(
+    ThemeVariant.DARK to PureTvDesktopColors(
+        primary = Color(0xFFAB78FF), onPrimary = Color(0xFF18052D),
+        primaryContainer = Color(0xFF6D24C4), onPrimaryContainer = Color.White,
+        secondary = Color(0xFFE0CAFF), onSecondary = Color(0xFF210D39),
+        secondaryContainer = Color(0xFF251737), onSecondaryContainer = Color(0xFFE0CAFF),
+        tertiary = Color(0xFFD8B8FF), onTertiary = Color(0xFF29133F),
+        tertiaryContainer = Color(0xFF281A38), onTertiaryContainer = Color(0xFFF1E3FF),
+        surface = Color(0xFF070707), onSurface = Color(0xFFF8F8F8), onSurfaceVariant = Color(0xFFAAAAAA),
+        surfaceLowest = Color(0xFF050505), surfaceLow = Color(0xFF101010),
+        surfaceContainer = Color(0xFF141414), surfaceHigh = Color(0xFF1D1D1D), surfaceHighest = Color(0xFF262626),
+        outline = Color(0xFF777777), outlineVariant = Color(0xFF2C2C2C),
+        error = Color(0xFFE1C6FF), errorContainer = Color(0xFF9146FF), onErrorContainer = Color(0xFF0D0019),
     ),
-    ThemeVariant.EMBER to PureTvDesktopColors(
-        primary = Color(0xFFFFB68F), onPrimary = Color(0xFF522300),
-        primaryContainer = Color(0xFF743500), onPrimaryContainer = Color(0xFFFFDBC9),
-        secondary = Color(0xFFE7BDAB), onSecondary = Color(0xFF442A1C),
-        secondaryContainer = Color(0xFF5D3F30), onSecondaryContainer = Color(0xFFFFDBC9),
-        tertiary = Color(0xFFCFC890), onTertiary = Color(0xFF343100),
-        tertiaryContainer = Color(0xFF4B4800), onTertiaryContainer = Color(0xFFECE4A9),
-        surface = Color(0xFF1A1110), onSurface = Color(0xFFF1DFDA), onSurfaceVariant = Color(0xFFD8C2BA),
-        surfaceLowest = Color(0xFF140C0B), surfaceLow = Color(0xFF231A17),
-        surfaceContainer = Color(0xFF271E1C), surfaceHigh = Color(0xFF322826), surfaceHighest = Color(0xFF3E3331),
-        outline = Color(0xFFA08C85), outlineVariant = Color(0xFF53433F),
-        error = Color(0xFFFFB4AB), errorContainer = Color(0xFF93000A), onErrorContainer = Color(0xFFFFDAD6),
-    ),
-    ThemeVariant.TEAL_DEEP to PureTvDesktopColors(
-        primary = Color(0xFF80D5CA), onPrimary = Color(0xFF003731),
-        primaryContainer = Color(0xFF00504A), onPrimaryContainer = Color(0xFF9CF2E6),
-        secondary = Color(0xFFB1CCC7), onSecondary = Color(0xFF1C3532),
-        secondaryContainer = Color(0xFF334B48), onSecondaryContainer = Color(0xFFCCE8E3),
-        tertiary = Color(0xFFADCAE6), onTertiary = Color(0xFF133349),
-        tertiaryContainer = Color(0xFF2B4A60), onTertiaryContainer = Color(0xFFCBE6FF),
-        surface = Color(0xFF0E1513), onSurface = Color(0xFFDDE4E1), onSurfaceVariant = Color(0xFFBEC9C6),
-        surfaceLowest = Color(0xFF090F0E), surfaceLow = Color(0xFF171D1C),
-        surfaceContainer = Color(0xFF1B2120), surfaceHigh = Color(0xFF252B2A), surfaceHighest = Color(0xFF303635),
-        outline = Color(0xFF889390), outlineVariant = Color(0xFF3F4947),
-        error = Color(0xFFFFB4AB), errorContainer = Color(0xFF93000A), onErrorContainer = Color(0xFFFFDAD6),
-    ),
-    // True-black variant of Violet Dusk for OLED panels: the surface ladder starts
-    // at #000 so unlit pixels really are off, while the accent roles are unchanged.
-    ThemeVariant.AMOLED to PureTvDesktopColors(
-        primary = Color(0xFFCFBCFF), onPrimary = Color(0xFF371E73),
-        primaryContainer = Color(0xFF4F378B), onPrimaryContainer = Color(0xFFE9DDFF),
-        secondary = Color(0xFFCBC2DB), onSecondary = Color(0xFF332D41),
-        secondaryContainer = Color(0xFF3D3849), onSecondaryContainer = Color(0xFFE8DEF8),
-        tertiary = Color(0xFFEFB8C8), onTertiary = Color(0xFF4A2532),
-        tertiaryContainer = Color(0xFF57323D), onTertiaryContainer = Color(0xFFFFD8E4),
-        surface = Color(0xFF000000), onSurface = Color(0xFFE6E0E9), onSurfaceVariant = Color(0xFFBDB7C4),
-        surfaceLowest = Color(0xFF000000), surfaceLow = Color(0xFF0C0B0F),
-        surfaceContainer = Color(0xFF121116), surfaceHigh = Color(0xFF1B1A20), surfaceHighest = Color(0xFF26242C),
-        outline = Color(0xFF8A8692), outlineVariant = Color(0xFF3B3842),
-        error = Color(0xFFFFB4AB), errorContainer = Color(0xFF93000A), onErrorContainer = Color(0xFFFFDAD6),
-    ),
-    ThemeVariant.MIDNIGHT_FOREST to PureTvDesktopColors(
-        primary = Color(0xFF8FD8AE), onPrimary = Color(0xFF00391D),
-        primaryContainer = Color(0xFF00522C), onPrimaryContainer = Color(0xFFABF5C9),
-        secondary = Color(0xFFB8CCBD), onSecondary = Color(0xFF24342A),
-        secondaryContainer = Color(0xFF3A4B40), onSecondaryContainer = Color(0xFFD4E8D9),
-        tertiary = Color(0xFFA3CDDA), onTertiary = Color(0xFF033542),
-        tertiaryContainer = Color(0xFF224C59), onTertiaryContainer = Color(0xFFBFE9F7),
-        surface = Color(0xFF0F1512), onSurface = Color(0xFFDFE4DF), onSurfaceVariant = Color(0xFFC0C9C1),
-        surfaceLowest = Color(0xFF090F0B), surfaceLow = Color(0xFF181D19),
-        surfaceContainer = Color(0xFF1C221D), surfaceHigh = Color(0xFF262C28), surfaceHighest = Color(0xFF313732),
-        outline = Color(0xFF8A938C), outlineVariant = Color(0xFF404943),
-        error = Color(0xFFFFB4AB), errorContainer = Color(0xFF93000A), onErrorContainer = Color(0xFFFFDAD6),
+    ThemeVariant.LIGHT to PureTvDesktopColors(
+        primary = Color(0xFF6D24C4), onPrimary = Color.White,
+        primaryContainer = Color(0xFF6D24C4), onPrimaryContainer = Color.White,
+        secondary = Color(0xFF562696), onSecondary = Color.White,
+        secondaryContainer = Color(0xFFEEE2FF), onSecondaryContainer = Color(0xFF4E168B),
+        tertiary = Color(0xFF6332A1), onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFF1E5FF), onTertiaryContainer = Color(0xFF3D146E),
+        surface = Color.White, onSurface = Color(0xFF101010), onSurfaceVariant = Color(0xFF565656),
+        surfaceLowest = Color(0xFFF6F6F6), surfaceLow = Color(0xFFF6F6F6),
+        surfaceContainer = Color(0xFFF2F2F2), surfaceHigh = Color(0xFFE8E8E8), surfaceHighest = Color(0xFFDDDDDD),
+        outline = Color(0xFF777777), outlineVariant = Color(0xFFD6D6D6),
+        error = Color(0xFF5C159F), errorContainer = Color(0xFF9146FF), onErrorContainer = Color(0xFF0D0019),
     ),
 )
 
@@ -236,8 +180,8 @@ data class PureTvShapes(val sm: Dp, val md: Dp) {
 
 val shapeScale: Map<ShapeIntensity, PureTvShapes> = mapOf(
     ShapeIntensity.CALM to PureTvShapes(sm = 0.dp, md = 0.dp),
-    ShapeIntensity.EXPRESSIVE to PureTvShapes(sm = 3.dp, md = 6.dp),
-    ShapeIntensity.MAXIMAL to PureTvShapes(sm = 5.dp, md = 8.dp),
+    ShapeIntensity.EXPRESSIVE to PureTvShapes(sm = 6.dp, md = 7.dp),
+    ShapeIntensity.MAXIMAL to PureTvShapes(sm = 8.dp, md = 10.dp),
 )
 
 // ── Typography ─────────────────────────────────────────────────────────────────
@@ -303,7 +247,7 @@ object PureTvType {
 
 // ── Composition locals ─────────────────────────────────────────────────────────
 
-val LocalPureTvColors = staticCompositionLocalOf { themeColors[ThemeVariant.VIOLET_DUSK]!! }
+val LocalPureTvColors = staticCompositionLocalOf { themeColors[ThemeVariant.DARK]!! }
 val LocalPureTvShapes = staticCompositionLocalOf { shapeScale[ShapeIntensity.EXPRESSIVE]!! }
 
 /** `PureTvTheme.colors.X` / `PureTvTheme.shapes.X` in any composable. */
@@ -319,7 +263,7 @@ object PureTvTheme {
 
 @Composable
 fun PureTvDesktopTheme(
-    variant: ThemeVariant = ThemeVariant.VIOLET_DUSK,
+    variant: ThemeVariant = ThemeVariant.DARK,
     shapeIntensity: ShapeIntensity = ShapeIntensity.EXPRESSIVE,
     content: @Composable () -> Unit,
 ) {
@@ -328,7 +272,8 @@ fun PureTvDesktopTheme(
     // Mirror the roles into Material's own scheme so the handful of stock M3
     // components still in use (progress indicators, text selection) tone with the
     // rest of the app instead of falling back to baseline purple.
-    val colorScheme = darkColorScheme(
+    val baseScheme = if (variant == ThemeVariant.DARK) darkColorScheme() else lightColorScheme()
+    val colorScheme = baseScheme.copy(
         primary = colors.primary,
         onPrimary = colors.onPrimary,
         primaryContainer = colors.primaryContainer,

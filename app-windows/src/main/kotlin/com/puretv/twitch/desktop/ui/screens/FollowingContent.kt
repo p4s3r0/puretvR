@@ -74,7 +74,7 @@ fun FollowingContent(viewModel: FollowedRailViewModel, onOpenChannel: (String) -
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(16.dp),
     ) {
         item(key = "header") { FollowingHeader() }
 
@@ -83,7 +83,7 @@ fun FollowingContent(viewModel: FollowedRailViewModel, onOpenChannel: (String) -
         when {
             !state.isLoggedIn -> item(key = "signed_out") {
                 Column(stateMotion()) {
-                    Spacer(Modifier.height(32.dp))
+                    Spacer(Modifier.height(14.dp))
                     SignedOutPanel(onSignIn)
                 }
             }
@@ -92,14 +92,14 @@ fun FollowingContent(viewModel: FollowedRailViewModel, onOpenChannel: (String) -
             // FollowedRailViewModel.loadOnce), so this never flashes on the poll.
             state.isLoading && noData -> item(key = "loading") {
                 Column(Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = PureTvMotion.itemFadeOut())) {
-                    Spacer(Modifier.height(32.dp))
+                    Spacer(Modifier.height(14.dp))
                     LoadingGrid()
                 }
             }
 
             state.errored && noData -> item(key = "error") {
                 Column(stateMotion()) {
-                    Spacer(Modifier.height(32.dp))
+                    Spacer(Modifier.height(14.dp))
                     MessagePanel(
                         title = "Couldn't load your follows",
                         message = state.errorReason ?: "The last request failed. Check your connection and try again.",
@@ -111,7 +111,7 @@ fun FollowingContent(viewModel: FollowedRailViewModel, onOpenChannel: (String) -
 
             noData -> item(key = "empty") {
                 Column(stateMotion()) {
-                    Spacer(Modifier.height(32.dp))
+                    Spacer(Modifier.height(14.dp))
                     MessagePanel(
                         title = "No follows yet",
                         message = "Channels you follow on Twitch will show up here, live ones first.",
@@ -122,9 +122,9 @@ fun FollowingContent(viewModel: FollowedRailViewModel, onOpenChannel: (String) -
             else -> {
                 item(key = "live") {
                     Column(stateMotion()) {
-                        Spacer(Modifier.height(32.dp))
+                        Spacer(Modifier.height(14.dp))
                         LiveSectionHeader(count = state.live.size, layout = layout, onLayoutChange = { layout = it })
-                        Spacer(Modifier.height(18.dp))
+                        Spacer(Modifier.height(8.dp))
                         // Grid ↔ List (and nobody live ↔ someone live) cross-fades while the
                         // block eases to its new height, instead of a hard cut.
                         val shown = if (state.live.isEmpty()) null else layout
@@ -139,7 +139,7 @@ fun FollowingContent(viewModel: FollowedRailViewModel, onOpenChannel: (String) -
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = c.onSurfaceVariant,
                                 )
-                                FollowingLayout.GRID -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                FollowingLayout.GRID -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     state.live.chunked(4).forEach { chunk ->
                                         LiveGridRow(chunk, onOpenChannel)
                                     }
@@ -230,7 +230,7 @@ private fun MessagePanel(
 @Composable
 private fun LoadingGrid() {
     val shapes = PureTvTheme.shapes
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         repeat(2) {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 repeat(4) {

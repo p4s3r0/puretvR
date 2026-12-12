@@ -46,6 +46,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.puretv.twitch.core.api.ChannelSearchResult
@@ -56,36 +58,25 @@ import com.puretv.twitch.desktop.ui.components.ExpressiveIconButton
 import com.puretv.twitch.desktop.ui.components.ExpressiveIcons
 import com.puretv.twitch.desktop.ui.components.LivePill
 import com.puretv.twitch.desktop.ui.components.handCursor
-import com.puretv.twitch.desktop.ui.rememberDesktopViewModel
 import com.puretv.twitch.desktop.ui.components.channelWindowMenu
 import com.puretv.twitch.desktop.ui.theme.PureTvMotion
 import com.puretv.twitch.desktop.ui.theme.PureTvTheme
 import com.puretv.twitch.desktop.ui.theme.PureTvType
-import androidx.compose.runtime.LaunchedEffect
-import org.koin.core.Koin
 
 @Composable
 fun SearchContent(
-    koin: Koin,
+    viewModel: SearchViewModel,
     onOpenChannel: (String) -> Unit,
-    initialQuery: String? = null,
-    // A category picked from the results, with the query that found it, so coming back
-    // from the category finds the same search still there.
-    onOpenCategory: (gameId: String, gameName: String, query: String) -> Unit = { _, _, _ -> },
+    onOpenCategory: (gameId: String, gameName: String) -> Unit,
 ) {
-    val viewModel = rememberDesktopViewModel { koin.get<SearchViewModel>() }
-    // A window opened on a search starts with its words already typed.
-    LaunchedEffect(initialQuery) { initialQuery?.let { viewModel.onQueryChange(it) } }
     val state by viewModel.state.collectAsState()
     val c = PureTvTheme.colors
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = 36.dp, start = 32.dp, end = 32.dp, bottom = 40.dp),
+            .padding(16.dp),
     ) {
-        SearchField(query = state.query, onQueryChange = viewModel::onQueryChange)
-
         // Error / searching / empty / results cross-fade into one another rather than
         // cutting; new results within the same state update in place (rows fade per key).
         val mode = when {
@@ -151,7 +142,7 @@ fun SearchContent(
                             GameTile(
                                 name = game.name,
                                 boxArtUrl = game.boxArtUrl,
-                                onClick = { onOpenCategory(game.id, game.name, state.query) },
+                                onClick = { onOpenCategory(game.id, game.name) },
                                 modifier = Modifier
                                     .animateItem(PureTvMotion.itemFadeIn(), PureTvMotion.itemPlacement(), PureTvMotion.itemFadeOut())
                                     .width(132.dp),
@@ -197,14 +188,16 @@ private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SearchField(query: String, onQueryChange: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun SearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    focusRequester: FocusRequester,
+    modifier: Modifier = Modifier,
+) {
     val c = PureTvTheme.colors
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val focused by interaction.collectIsFocusedAsState()
-    // Opening Search puts the cursor in the box, so you can type straight away.
-    val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
     val shape = PureTvTheme.shapes.mdShape
     val borderColor = when {
         focused -> c.primary
@@ -215,27 +208,27 @@ private fun SearchField(query: String, onQueryChange: (String) -> Unit, modifier
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(32.dp)
             .hoverable(interaction)
             .clip(shape)
-            .background(c.surfaceHigh)
+            .background(c.surface)
             .border(1.dp, borderColor, shape)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Icon(
             imageVector = ExpressiveIcons.Search,
             contentDescription = null,
             tint = c.onSurfaceVariant,
-            modifier = Modifier.size(26.dp),
+            modifier = Modifier.size(16.dp),
         )
 
         Box(modifier = Modifier.weight(1f)) {
             if (query.isEmpty()) {
                 Text(
-                    "Search channels and categories",
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                    "Search streams and categories",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = c.onSurfaceVariant,
                     maxLines = 1,
                 )
@@ -245,9 +238,10 @@ private fun SearchField(query: String, onQueryChange: (String) -> Unit, modifier
                 onValueChange = onQueryChange,
                 singleLine = true,
                 interactionSource = interaction,
-                textStyle = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, color = c.onSurface),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onSurface),
                 cursorBrush = SolidColor(c.primary),
-                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
+                    .semantics { contentDescription = "Search streams and categories" },
             )
         }
 
@@ -261,8 +255,8 @@ private fun SearchField(query: String, onQueryChange: (String) -> Unit, modifier
                 icon = ExpressiveIcons.Close,
                 contentDescription = "Clear search",
                 onClick = { onQueryChange("") },
-                boxSize = 44.dp,
-                iconSize = 22.dp,
+                boxSize = 24.dp,
+                iconSize = 14.dp,
             )
         }
     }

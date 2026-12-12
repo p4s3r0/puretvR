@@ -80,17 +80,17 @@ fun BrowseContent(koin: Koin, onOpenCategory: (gameId: String, gameName: String)
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Fixed(6),
+        columns = GridCells.Adaptive(105.dp),
         state = gridState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 32.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         fullSpan {
             Column {
                 PageTitle("Browse")
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(8.dp))
                 // How to order the categories: three plain choices, always in view at the top.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CategorySort.entries.forEach { sort ->
@@ -101,7 +101,6 @@ fun BrowseContent(koin: Koin, onOpenCategory: (gameId: String, gameName: String)
                         )
                     }
                 }
-                Spacer(Modifier.height(24.dp))
             }
         }
 
@@ -215,7 +214,7 @@ internal fun GameTile(
             color = c.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 12.dp),
+            modifier = Modifier.padding(top = 5.dp),
         )
         if (viewers != null) {
             Text(

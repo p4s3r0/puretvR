@@ -285,7 +285,7 @@ compose.desktop {
             macOS {
                 iconFile.set(project.file("packaging/icon.icns"))
                 bundleID = "com.puretv.twitch"
-                dockName = "PureTV"
+                dockName = "Twitch Premium"
                 appCategory = "public.app-category.entertainment"
                 minimumSystemVersion = "12.0"
             }

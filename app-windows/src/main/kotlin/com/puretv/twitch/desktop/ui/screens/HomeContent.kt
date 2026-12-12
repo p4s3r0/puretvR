@@ -3,8 +3,8 @@ package com.puretv.twitch.desktop.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.grid.LazyGridItemScope
-import com.puretv.twitch.desktop.ui.components.AnimatedCountText
 import com.puretv.twitch.desktop.ui.components.AnimatedReveal
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +32,8 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,11 +41,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -61,16 +65,12 @@ import com.puretv.twitch.desktop.ui.components.CoverImage
 import com.puretv.twitch.desktop.ui.components.EditorialEmptyState
 import com.puretv.twitch.desktop.ui.components.ExpressiveButton
 import com.puretv.twitch.desktop.ui.components.ExpressiveButtonSize
-import com.puretv.twitch.desktop.ui.components.ExpressiveButtonStyle
 import com.puretv.twitch.desktop.ui.components.ExpressiveCard
 import com.puretv.twitch.desktop.ui.components.ExpressiveIcons
-import com.puretv.twitch.desktop.ui.components.ExpressivePanel
 import com.puretv.twitch.desktop.ui.components.FollowButton
 import com.puretv.twitch.desktop.ui.components.FollowControl
 import com.puretv.twitch.desktop.ui.components.LivePill
 import com.puretv.twitch.desktop.ui.components.SectionHeading
-import com.puretv.twitch.desktop.ui.components.ShieldPill
-import com.puretv.twitch.desktop.ui.components.SplitButton
 import com.puretv.twitch.desktop.ui.components.StreamCardSkeleton
 import com.puretv.twitch.desktop.ui.components.expressiveClickable
 import com.puretv.twitch.desktop.ui.components.formatViewerCount
@@ -85,38 +85,15 @@ import com.puretv.twitch.desktop.ui.theme.staggerIn
 import com.puretv.twitch.desktop.ui.theme.PureTvType
 import org.koin.core.Koin
 
-/**
- * Home in the Material 3 Expressive language, one scroll container throughout:
- *
- *  1. [HomeHero] spotlights the one most relevant live stream: the first followed
- *     channel that's live, else the top live stream. Skipped when nothing is live,
- *     never invented.
- *  2. "Continue watching": a row of resume cards that tapers width by index (400 /
- *     250 / 150 / 88dp), the mockup's signature move, each carrying its own
- *     progress bar.
- *  3. "From channels you follow": the local follow list has no destination screen
- *     of its own in this app (unlike the mockup, which gives it one), so it keeps
- *     living here, restyled to the same card language as "Live now".
- *  4. "Live now": a 4-column grid of [StreamGridCard]s.
- *
- * Signed out, the same page fills from the public directory (anonymous GQL in
- * core), with a gentle [SignInPrompt] where follows would come from and a
- * "Popular categories" shelf, since a viewer with no follows needs a way in.
- *
- * Everything lives in ONE [LazyVerticalGrid] (`GridCells.Fixed(4)`) rather than a
- * LazyColumn wrapping a nested LazyVerticalGrid: a full-span `item` carries the
- * hero, each heading and the continue-watching shelf, while the stream cards are
- * ordinary grid cells. That keeps the whole page one scroll container that stays
- * cheap with hundreds of streams, since only the grid cells on screen compose.
- */
+/** The featured stream and live directory share one lazy grid with the optional shelves. */
 @Composable
 fun HomeContent(
     koin: Koin,
     onOpenChannel: (String) -> Unit,
+    onWatchLive: (String) -> Unit,
     onResumeVod: (VodLaunch) -> Unit,
     onOpenCategory: (gameId: String, gameName: String) -> Unit,
     onOpenBrowse: () -> Unit,
-    onSignIn: () -> Unit,
 ) {
     val viewModel = rememberDesktopViewModel { koin.get<HomeViewModel>() }
     val state by viewModel.state.collectAsState()
@@ -127,13 +104,28 @@ fun HomeContent(
     val continueItems = remember(progressMap) { watchStore.continueWatching() }
 
     val stagger = remember { StaggerLedger() }
+    val categories = remember(state.topStreams) { state.topStreams.map { it.gameName }.filter { it.isNotBlank() }.distinct().take(6) }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
+    val category = selectedCategory?.takeIf { it in categories }
     LazyVerticalGrid(
-        columns = GridCells.Fixed(4),
+        columns = GridCells.Adaptive(218.dp),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 32.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item(key = "home_heading", span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Home", style = MaterialTheme.typography.titleLarge)
+                if (categories.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        items(listOf<String?>(null) + categories) { name ->
+                            HomeCategory(name ?: "All", category == name) { selectedCategory = name }
+                        }
+                    }
+                }
+            }
+        }
         // Every section is keyed and animated as a lazy item, so loading → content is a
         // cross-fade: the skeletons fade out where they stood while the sections fade in,
         // and a shelf that turns up later (continue watching, follows) eases the rest down
@@ -149,7 +141,7 @@ fun HomeContent(
             }
 
             else -> {
-                val hero = featuredStream(state.following, state.topStreams)
+                val hero = if (category == null) featuredStream(state.following, state.topStreams) else null
                 if (hero != null) {
                     item(key = "hero", span = { GridItemSpan(maxLineSpan) }) {
                         // A new spotlight (a follow went live, the top stream changed) cross-fades
@@ -168,105 +160,25 @@ fun HomeContent(
                                 follow = follow,
                                 onWatch = {
                                     flipOrigin.record(emptyList()) // flips use the live follows
-                                    onOpenChannel(shown.login)
+                                    onWatchLive(shown.login)
                                 },
                             )
                         }
                     }
                 }
 
-                if (continueItems.isNotEmpty()) {
-                    item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
-                        Column(sectionMotion().padding(top = 20.dp)) {
-                            SectionHeading(title = "Continue watching")
-                            Spacer(Modifier.height(16.dp))
-                            LazyRow(
-                                modifier = Modifier.fillMaxWidth().height(200.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                itemsIndexed(continueItems, key = { _, p -> p.vodId }) { index, p ->
-                                    ContinueWatchingCard(
-                                        progress = p,
-                                        width = continueCardWidth(index),
-                                        onClick = { onResumeVod(VodLaunch(p.vodId, p.channelLogin, p.title, p.thumbnailUrl)) },
-                                        onRemove = { watchStore.remove(p.vodId) },
-                                        // Removing a card fades it out while the rest slide over.
-                                        modifier = Modifier.animateItem(PureTvMotion.itemFadeIn(), PureTvMotion.itemPlacement(), PureTvMotion.itemFadeOut()),
-                                    )
-                                }
-                            }
-                        }
-                    }
+                val liveStreams = state.topStreams.filter { stream ->
+                    stream.userLogin != hero?.login && (category == null || stream.gameName == category)
                 }
-
-                if (state.following.isNotEmpty()) {
-                    item(key = "following", span = { GridItemSpan(maxLineSpan) }) {
-                        Column(sectionMotion().padding(top = 20.dp)) {
-                            SectionHeading(title = "From channels you follow")
-                            Spacer(Modifier.height(16.dp))
-                            LazyRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            ) {
-                                items(state.following, key = { "fav_${it.login}" }) { ch ->
-                                    StreamGridCard(
-                                        channelName = ch.displayName,
-                                        avatarUrl = ch.avatarUrl.takeIf { it.isNotBlank() },
-                                        isLive = ch.isLive,
-                                        thumbnailUrl = if (ch.isLive) sizedThumbUrl(ch.thumbnailUrl, 440, 248) else null,
-                                        viewerCount = ch.viewerCount,
-                                        game = ch.gameName,
-                                        title = ch.title,
-                                        onClick = {
-                                            flipOrigin.record(emptyList()) // flips use the live follows
-                                            onOpenChannel(ch.login)
-                                        },
-                                        modifier = Modifier
-                                            .animateItem(PureTvMotion.itemFadeIn(), PureTvMotion.itemPlacement(), PureTvMotion.itemFadeOut())
-                                            .width(240.dp).prewarmStreamOnHover(ch.login, live = ch.isLive).channelWindowMenu(ch.login, ch.isLive),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Signed out, Home still fills from the public directory; the
-                // one thing missing is the viewer's own follows, so ask gently.
-                if (!state.isLoggedIn) {
-                    item(key = "sign_in", span = { GridItemSpan(maxLineSpan) }) {
-                        SignInPrompt(onSignIn = onSignIn, modifier = sectionMotion().padding(top = 20.dp))
-                    }
-                }
-
-                if (!state.isLoggedIn && state.topGames.isNotEmpty()) {
-                    item(key = "games", span = { GridItemSpan(maxLineSpan) }) {
-                        Column(sectionMotion().padding(top = 20.dp)) {
-                            SectionHeading(title = "Popular categories", actionLabel = "See all", onAction = onOpenBrowse)
-                            Spacer(Modifier.height(16.dp))
-                            LazyRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            ) {
-                                items(state.topGames, key = { "game_${it.id}" }) { game ->
-                                    GameTile(
-                                        name = game.name,
-                                        boxArtUrl = game.boxArtUrl,
-                                        onClick = { onOpenCategory(game.id, game.name) },
-                                        gameId = game.id,
-                                        modifier = Modifier.width(150.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (state.topStreams.isNotEmpty()) {
+                if (liveStreams.isNotEmpty()) {
                     item(key = "live_heading", span = { GridItemSpan(maxLineSpan) }) {
-                        SectionHeading(title = "Live now", modifier = sectionMotion().padding(top = 20.dp))
+                        Text(
+                            if (hero == null) "Live channels" else "More live channels",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = sectionMotion(),
+                        )
                     }
-                    gridItemsIndexed(state.topStreams, key = { _, it -> "live_${it.id}" }) { index, stream ->
+                    gridItemsIndexed(liveStreams, key = { _, it -> "live_${it.id}" }) { index, stream ->
                         StreamGridCard(
                             channelName = stream.userName,
                             avatarUrl = null,
@@ -277,15 +189,15 @@ fun HomeContent(
                             title = stream.title,
                             onClick = {
                                 // PageUp/PageDown in the player flip through this row.
-                                flipOrigin.record(state.topStreams.map { it.userLogin })
-                                onOpenChannel(stream.userLogin)
+                                flipOrigin.record(liveStreams.map { it.userLogin })
+                                onWatchLive(stream.userLogin)
                             },
                             // staggerIn owns the entrance; the item's own fade-in would fade it twice.
                             modifier = Modifier.animateItem(fadeInSpec = null, placementSpec = PureTvMotion.itemPlacement(), fadeOutSpec = PureTvMotion.itemFadeOut())
                                 .staggerIn(index, stream.id, stagger).prewarmStreamOnHover(stream.userLogin).channelWindowMenu(stream.userLogin, true),
                         )
                     }
-                } else if (state.following.isEmpty()) {
+                } else if (hero == null && state.following.isEmpty()) {
                     item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                         Box(sectionMotion()) {
                             when {
@@ -312,6 +224,86 @@ fun HomeContent(
                         }
                     }
                 }
+
+                if (category == null && continueItems.isNotEmpty()) {
+                    item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
+                        Column(sectionMotion().padding(top = 4.dp)) {
+                            SectionHeading(title = "Continue watching")
+                            Spacer(Modifier.height(8.dp))
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth().height(174.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                itemsIndexed(continueItems, key = { _, p -> p.vodId }) { index, p ->
+                                    ContinueWatchingCard(
+                                        progress = p,
+                                        width = continueCardWidth(index),
+                                        onClick = { onResumeVod(VodLaunch(p.vodId, p.channelLogin, p.title, p.thumbnailUrl)) },
+                                        onRemove = { watchStore.remove(p.vodId) },
+                                        // Removing a card fades it out while the rest slide over.
+                                        modifier = Modifier.animateItem(PureTvMotion.itemFadeIn(), PureTvMotion.itemPlacement(), PureTvMotion.itemFadeOut()),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (category == null && state.following.isNotEmpty()) {
+                    item(key = "following", span = { GridItemSpan(maxLineSpan) }) {
+                        Column(sectionMotion().padding(top = 4.dp)) {
+                            SectionHeading(title = "From channels you follow")
+                            Spacer(Modifier.height(8.dp))
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(state.following, key = { "fav_${it.login}" }) { ch ->
+                                    StreamGridCard(
+                                        channelName = ch.displayName,
+                                        avatarUrl = ch.avatarUrl.takeIf { it.isNotBlank() },
+                                        isLive = ch.isLive,
+                                        thumbnailUrl = if (ch.isLive) sizedThumbUrl(ch.thumbnailUrl, 440, 248) else null,
+                                        viewerCount = ch.viewerCount,
+                                        game = ch.gameName,
+                                        title = ch.title,
+                                        onClick = {
+                                            flipOrigin.record(emptyList()) // flips use the live follows
+                                            if (ch.isLive) onWatchLive(ch.login) else onOpenChannel(ch.login)
+                                        },
+                                        modifier = Modifier
+                                            .animateItem(PureTvMotion.itemFadeIn(), PureTvMotion.itemPlacement(), PureTvMotion.itemFadeOut())
+                                            .width(218.dp).prewarmStreamOnHover(ch.login, live = ch.isLive).channelWindowMenu(ch.login, ch.isLive),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (category == null && !state.isLoggedIn && state.topGames.isNotEmpty()) {
+                    item(key = "games", span = { GridItemSpan(maxLineSpan) }) {
+                        Column(sectionMotion().padding(top = 4.dp)) {
+                            SectionHeading(title = "Popular categories", actionLabel = "See all", onAction = onOpenBrowse)
+                            Spacer(Modifier.height(8.dp))
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(state.topGames, key = { "game_${it.id}" }) { game ->
+                                    GameTile(
+                                        name = game.name,
+                                        boxArtUrl = game.boxArtUrl,
+                                        onClick = { onOpenCategory(game.id, game.name) },
+                                        gameId = game.id,
+                                        modifier = Modifier.width(110.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
             }
         }
     }
@@ -321,36 +313,6 @@ fun HomeContent(
 private fun LazyGridItemScope.sectionMotion(): Modifier =
     Modifier.animateItem(PureTvMotion.itemFadeIn(), PureTvMotion.itemPlacement(), PureTvMotion.itemFadeOut())
 
-/**
- * The signed-out nudge: one slim panel, copy on the left and a Sign in button
- * on the right, so it reads as an offer rather than a gate. Everything else
- * on Home works without an account.
- */
-@Composable
-private fun SignInPrompt(onSignIn: () -> Unit, modifier: Modifier = Modifier) {
-    val c = PureTvTheme.colors
-    ExpressivePanel(modifier = modifier.fillMaxWidth(), padding = 24.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text("See the channels you follow", style = MaterialTheme.typography.titleLarge, color = c.onSurface)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "You're watching without an account. Sign in with Twitch to bring in your follows and chat.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = c.onSurfaceVariant,
-                )
-            }
-            ExpressiveButton(
-                text = "Sign in",
-                onClick = onSignIn,
-                style = ExpressiveButtonStyle.Filled,
-                size = ExpressiveButtonSize.Medium,
-            )
-        }
-    }
-}
-
-/** The single stream to spotlight in the hero, with its display copy resolved. */
 private data class Featured(
     val login: String,
     // Real Twitch channel id: the follow button asks Twitch about it and saves it
@@ -393,99 +355,66 @@ private fun featuredStream(following: List<FollowCardState>, top: List<StreamInf
     return null
 }
 
-/**
- * 340dp full-bleed art with a horizontal scrim (readable text needs less than
- * two thirds of the width), status pills, the display title, a mono meta line,
- * then Watch now (a [SplitButton], since the caret is a placeholder for a
- * future quality/source picker) beside a live Follow/Following toggle.
- */
 @Composable
-private fun HomeHero(
-    hero: Featured,
-    follow: FollowControl?,
-    onWatch: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+private fun HomeCategory(label: String, selected: Boolean, onClick: () -> Unit) {
     val c = PureTvTheme.colors
     val shapes = PureTvTheme.shapes
-    // The height follows the copy rather than being pinned. A long stream title
-    // wraps to a second line at narrower window widths, and against a fixed height
-    // that pushed the buttons out through the bottom edge of the card.
+    val interaction = remember { MutableInteractionSource() }
     Box(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = 340.dp)
-            .clip(shapes.heroShape),
+        Modifier.expressiveClickable(
+            interaction = interaction,
+            onClick = onClick,
+            restRadius = shapes.sm,
+            hoverRadius = shapes.sm,
+            color = if (selected) c.secondaryContainer else c.surface,
+            hoverColor = if (selected) c.secondaryContainer else c.surfaceHigh,
+            borderWidth = 1.dp,
+            borderColor = if (selected) c.primary else c.outlineVariant,
+        ).height(28.dp).padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        CoverImage(hero.imageUrl, hero.userName, hero.title, Modifier.matchParentSize())
-        Box(Modifier.matchParentSize().background(c.heroScrim))
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth(0.64f)
-                .padding(40.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                LivePill()
-                ShieldPill("ADS BLOCKED")
-                Text(
-                    (if (hero.followed) "From a channel you follow" else "Live now").uppercase(),
-                    style = PureTvType.kicker,
-                    color = c.onSurface.copy(alpha = 0.72f),
-                )
-            }
-            Spacer(Modifier.height(20.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) c.onSecondaryContainer else c.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun HomeHero(hero: Featured, follow: FollowControl?, onWatch: () -> Unit) {
+    val c = PureTvTheme.colors
+    val shapes = PureTvTheme.shapes
+    Row(
+        Modifier.fillMaxWidth().clip(shapes.heroShape).border(1.dp, c.outlineVariant, shapes.heroShape)
+            .background(c.surfaceContainer),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1.35f).height(160.dp)) {
+            CoverImage(hero.imageUrl, hero.userName, hero.title, Modifier.matchParentSize())
+            LivePill(modifier = Modifier.align(Alignment.TopStart).padding(7.dp), height = 20.dp)
+        }
+        Column(Modifier.weight(1f).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(hero.title, style = MaterialTheme.typography.titleMedium, color = c.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
-                hero.title,
-                style = MaterialTheme.typography.displayLarge,
-                color = c.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                "${hero.userName} · ${formatViewerCount(hero.viewerCount)} viewers",
+                style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    hero.userName,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = c.onSurface,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (hero.gameName.isNotBlank()) {
-                    Text("·", color = c.onSurface.copy(alpha = 0.5f))
-                    Text(
-                        hero.gameName,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = c.onSurface.copy(alpha = 0.82f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                    Button(
+                        onClick = onWatch,
+                        shape = shapes.smShape,
+                        modifier = Modifier.height(32.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.primaryContainer, contentColor = c.onPrimaryContainer),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                    ) {
+                        Icon(ExpressiveIcons.Play, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Watch stream", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
-                Text("·", color = c.onSurface.copy(alpha = 0.5f))
-                AnimatedCountText(
-                    "${formatViewerCount(hero.viewerCount)} watching",
-                    style = PureTvType.data,
-                    color = c.onSurface.copy(alpha = 0.82f),
-                    rank = hero.viewerCount.toLong(),
-                )
-            }
-            Spacer(Modifier.height(28.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SplitButton(
-                    text = "Watch now",
-                    icon = ExpressiveIcons.Play,
-                    onClick = onWatch,
-                    trailingIcon = ExpressiveIcons.ExpandMore,
-                    onTrailingClick = onWatch,
-                )
-                FollowButton(follow, size = ExpressiveButtonSize.XLarge)
+                item { FollowButton(follow, size = ExpressiveButtonSize.Small) }
             }
             AnimatedReveal(follow?.message) { message ->
-                Column {
-                    Spacer(Modifier.height(10.dp))
-                    Text(message, style = MaterialTheme.typography.bodyMedium, color = c.onSurface.copy(alpha = 0.82f))
-                }
+                Text(message, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 2)
             }
         }
     }
@@ -595,12 +524,6 @@ private fun ProgressTrack(fraction: Float, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * The "Live now" grid card, also reused for the followed-channels shelf: a 16:9
- * [CoverImage] with a [LivePill] and mono viewer count when live, or a dimmed
- * cover plus centered [Avatar] and an OFFLINE label when not, then the channel
- * row and stream title below the art.
- */
 @Composable
 private fun StreamGridCard(
     channelName: String,
@@ -615,69 +538,46 @@ private fun StreamGridCard(
 ) {
     val c = PureTvTheme.colors
     val shapes = PureTvTheme.shapes
-    ExpressiveCard(onClick = onClick, modifier = modifier) {
-        Column {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(shapes.thumbShape),
-            ) {
-                if (isLive) {
-                    CoverImage(thumbnailUrl, channelName, title, Modifier.fillMaxSize())
-                    Box(Modifier.fillMaxSize().background(c.cardScrim))
-                    LivePill(modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
-                    Text(
-                        formatViewerCount(viewerCount),
-                        style = PureTvType.data,
-                        color = c.onSurface,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
-                    )
-                } else {
-                    CoverImage(null, channelName, null, Modifier.fillMaxSize().alpha(0.4f))
-                    Avatar(channelName, avatarUrl, size = 44, modifier = Modifier.align(Alignment.Center))
-                    Text(
-                        "OFFLINE",
-                        style = PureTvType.dataSmall,
-                        color = c.onSurfaceVariant,
-                        modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Avatar(channelName, avatarUrl, size = 32)
-                Column(Modifier.fillMaxWidth()) {
-                    Text(
-                        channelName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = c.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val subtitle = if (isLive) game else "Offline"
-                    if (subtitle.isNotBlank()) {
-                        Text(
-                            subtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (isLive) c.primary else c.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-            if (isLive && title.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier.expressiveClickable(
+            interaction = interaction,
+            onClick = onClick,
+            restRadius = shapes.card,
+            hoverRadius = shapes.card,
+            color = Color.Transparent,
+            hoverColor = c.surfaceContainer,
+        ),
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shapes.thumbShape)) {
+            CoverImage(thumbnailUrl, channelName, title, Modifier.fillMaxSize())
+            if (isLive) {
+                LivePill(modifier = Modifier.align(Alignment.TopStart).padding(6.dp), height = 20.dp)
                 Text(
-                    title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = c.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    formatViewerCount(viewerCount),
+                    style = PureTvType.dataSmall,
+                    color = Color.White,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp)
+                        .clip(shapes.smShape).background(Color.Black.copy(alpha = 0.88f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
                 )
+            } else {
+                Avatar(channelName, avatarUrl, size = 38, modifier = Modifier.align(Alignment.Center))
             }
         }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            if (isLive && title.isNotBlank()) title else channelName,
+            style = MaterialTheme.typography.labelLarge,
+            color = c.onSurface,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            if (!isLive) "Offline" else listOf(channelName, game).filter { it.isNotBlank() }.joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall,
+            color = c.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

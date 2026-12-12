@@ -12,6 +12,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -75,6 +76,7 @@ import com.puretv.twitch.desktop.ui.chat.nextFollowing
 import com.puretv.twitch.desktop.ui.chat.scrollAnchor
 import com.puretv.twitch.desktop.ui.components.PlayerGate
 import com.puretv.twitch.desktop.ui.components.PlayerOverlayContent
+import com.puretv.twitch.desktop.player.NativeLibs
 import com.puretv.twitch.desktop.ui.components.VideoOverlay
 import com.puretv.twitch.desktop.ui.components.VideoOverlayWindow
 import com.puretv.twitch.desktop.ui.components.anchoredBy
@@ -235,11 +237,11 @@ private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: Windo
     // Compose never hears the mouse over the native video, which in fullscreen is everywhere.
     NativePointerActivity(enabled = mode != PlayerMode.DEFAULT) { resetControls() }
 
-    // The bars float over the video in a see-through window (see VideoOverlay),
-    // so in theater and fullscreen they fade over the picture and the video keeps its size.
-    val overlaySupported = remember(myWindow) { myWindow != null && VideoOverlay.supportedOn(myWindow) }
+    // Callback video is drawn by Compose and does not need a transparent window.
+    val inlineOverlay = NativeLibs.callbackVideo()
+    val overlaySupported = remember(myWindow, inlineOverlay) { !inlineOverlay && myWindow != null && VideoOverlay.supportedOn(myWindow) }
     val overlayWindow = myWindow?.takeIf { overlaySupported }
-    val floatBars = overlayWindow != null && mode != PlayerMode.DEFAULT
+    val floatBars = (inlineOverlay || overlayWindow != null) && mode != PlayerMode.DEFAULT
     val videoAnchor = rememberScreenAnchor(overlayWindow)
     LaunchedEffect(settingsMenuOpen) {
         controlsHeld = settingsMenuOpen
@@ -311,25 +313,26 @@ private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: Windo
         }
     }
 
+    val playerOverlay: @Composable BoxScope.() -> Unit = {
+        PlayerOverlayContent(
+            floating = floatBars,
+            controlsVisible = controlsVisible,
+            buffering = status.isBuffering,
+            isPlaying = status.isPlaying,
+            onActivity = { if (mode != PlayerMode.DEFAULT) resetControls() },
+            onHold = { held ->
+                controlsHeld = held || settingsMenuOpen
+                resetControls()
+            },
+            onTogglePlayPause = viewModel::togglePlayPause,
+            onToggleFullscreen = toggleFullscreen,
+            topBar = { topBar(true) },
+            notices = { if (floatBars) settingsMenu() },
+            controls = { controls(true) },
+        )
+    }
     if (overlayWindow != null) {
-        VideoOverlayWindow(owner = overlayWindow, anchor = videoAnchor) {
-            PlayerOverlayContent(
-                floating = floatBars,
-                controlsVisible = controlsVisible,
-                buffering = status.isBuffering,
-                isPlaying = status.isPlaying,
-                onActivity = { if (mode != PlayerMode.DEFAULT) resetControls() },
-                onHold = { held ->
-                    controlsHeld = held || settingsMenuOpen
-                    resetControls()
-                },
-                onTogglePlayPause = viewModel::togglePlayPause,
-                onToggleFullscreen = toggleFullscreen,
-                topBar = { topBar(true) },
-                notices = { if (floatBars) settingsMenu() },
-                controls = { controls(true) },
-            )
-        }
+        VideoOverlayWindow(owner = overlayWindow, anchor = videoAnchor, content = playerOverlay)
     }
 
     Box(
@@ -388,6 +391,7 @@ private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: Windo
                     if (state.loading && state.error == null) {
                         Text("Loading…", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                     }
+                    if (inlineOverlay) playerOverlay()
                 }
 
                 if (!floatBars) settingsMenu()

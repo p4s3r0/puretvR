@@ -7,11 +7,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -64,12 +66,16 @@ import coil3.memory.MemoryCache
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.crossfade
 import com.puretv.twitch.core.follows.FOLLOWING_REFRESH_INTERVAL_MS
+import com.puretv.twitch.core.model.ChannelInfo
+import com.puretv.twitch.core.repository.ChannelRepository
+import com.puretv.twitch.desktop.createAppIcon
 import com.puretv.twitch.core.follows.FollowStatus
 import com.puretv.twitch.core.stream.PlayableStreamCache
 import com.puretv.twitch.desktop.data.DesktopSettingsStore
 import com.puretv.twitch.desktop.data.WatchProgressStore
 import com.puretv.twitch.desktop.ui.components.LocalStreamPrewarm
-import com.puretv.twitch.desktop.ui.components.pureTvMark
+import com.puretv.twitch.desktop.ui.components.AppearanceSwitch
+import com.puretv.twitch.desktop.ui.components.ProfileMenu
 import com.puretv.twitch.desktop.ui.emotes.EmoteFrameCache
 import com.puretv.twitch.desktop.ui.emotes.LocalEmoteAnimation
 import com.puretv.twitch.desktop.ui.emotes.LocalEmoteFrameCache
@@ -84,6 +90,7 @@ import com.puretv.twitch.desktop.ui.components.ContextMenuHost
 import com.puretv.twitch.desktop.ui.components.ContextMenuPopup
 import com.puretv.twitch.desktop.ui.components.LocalContextMenuHost
 import com.puretv.twitch.desktop.ui.components.CountBadge
+import com.puretv.twitch.desktop.ui.components.ExpressiveIconButton
 import com.puretv.twitch.desktop.ui.components.ExpressiveIcons
 import com.puretv.twitch.desktop.ui.components.FollowedRail
 import com.puretv.twitch.desktop.ui.components.UpdateBanner
@@ -99,6 +106,7 @@ import com.puretv.twitch.desktop.ui.screens.HomeContent
 import com.puretv.twitch.desktop.ui.screens.LoginContent
 import com.puretv.twitch.desktop.ui.screens.MultiViewContent
 import com.puretv.twitch.desktop.ui.screens.SearchContent
+import com.puretv.twitch.desktop.ui.screens.SearchField
 import com.puretv.twitch.desktop.ui.screens.SettingsContent
 import com.puretv.twitch.desktop.ui.screens.StreamContent
 import com.puretv.twitch.desktop.ui.screens.VodPlayerContent
@@ -119,6 +127,7 @@ import java.awt.MouseInfo
 import java.awt.event.KeyEvent
 import javax.swing.SwingUtilities
 import java.awt.Window as AwtWindow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -142,14 +151,14 @@ internal sealed class Route {
     data object Top : Route()
     data class Category(val gameId: String, val gameName: String) : Route()
     data class Channel(val login: String) : Route()
-    data class Stream(val login: String) : Route()
+    data class Stream(val login: String, val backToDirectory: Boolean = false) : Route()
     /** Several live channels at once, opened from [login]'s stream screen. */
     data class Multi(val login: String) : Route()
     data class Vod(val launch: VodLaunch) : Route()
 }
 
-private val RAIL_EXPANDED = 236.dp
-private val RAIL_COLLAPSED = 88.dp
+private val RAIL_EXPANDED = 192.dp
+private val RAIL_COLLAPSED = 62.dp
 
 /**
  * The window's content.
@@ -203,6 +212,22 @@ fun App(
 
     val settingsStore = remember { koin.get<DesktopSettingsStore>() }
     val settings by settingsStore.settings.collectAsState()
+    val signedIn by settingsStore.loggedInState.collectAsState()
+    val login = if (signedIn) settingsStore.sessionLogin else null
+    val channelRepository = remember { koin.get<ChannelRepository>() }
+    val profile by produceState<ChannelInfo?>(null, login) {
+        value = null
+        if (login != null) {
+            value = try {
+                channelRepository.getChannel(login)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                java.util.logging.Logger.getLogger("TwitchPremium").log(java.util.logging.Level.FINE, "Could not load the profile picture", failure)
+                null
+            }
+        }
+    }
     val railVm = rememberDesktopViewModel { koin.get<FollowedRailViewModel>() }
     val followChanges = remember { koin.get<FollowStatus>().changes }
     LaunchedEffect(railVm, windowVisible) {
@@ -238,8 +263,11 @@ fun App(
 
     val startScreen = remember { start.toStartScreen() }
     var route by remember { mutableStateOf(startScreen.route) }
-    // Text for the search box when a window opens on a search (see WindowDestination.Search).
-    var searchSeed by remember { mutableStateOf(startScreen.searchQuery) }
+    val searchViewModel = rememberDesktopViewModel { koin.get<SearchViewModel>() }
+    val searchState by searchViewModel.state.collectAsState()
+    val searchFocus = remember { FocusRequester() }
+    var requestSearchFocus by remember { mutableStateOf(startScreen.tab == Destination.SEARCH) }
+    LaunchedEffect(startScreen) { startScreen.searchQuery?.let(searchViewModel::onQueryChange) }
     val windowNotice by registry.notice.collectAsState()
     LaunchedEffect(windowNotice) {
         val shown = windowNotice ?: return@LaunchedEffect
@@ -306,7 +334,10 @@ fun App(
                         if (where is WindowDestination.Home || where is WindowDestination.Search || where is WindowDestination.Category) {
                             showTab(target.tab)
                         }
-                        if (where is WindowDestination.Search) searchSeed = target.searchQuery
+                        if (where is WindowDestination.Search) {
+                            searchViewModel.onQueryChange(target.searchQuery.orEmpty())
+                            requestSearchFocus = true
+                        }
                     }
                     override fun bringToFront() = onUiThread { front() }
                     override fun openMultiGrid() = onUiThread {
@@ -408,10 +439,6 @@ fun App(
                 }
             }
 
-            // The window ground is the DEEPEST surface in the ladder, so the rail and
-            // the content pane read as two cards floating on it. That separation is
-            // what the 8dp gutter and the 28dp pane corners are for; without the
-            // darker ground they would just look like arbitrary rounding.
             val contextMenus = remember { ContextMenuHost() }
             Surface(modifier = Modifier.fillMaxSize(), color = c.surfaceLowest) {
                 CompositionLocalProvider(LocalContextMenuHost provides contextMenus) {
@@ -423,6 +450,27 @@ fun App(
                             awtWindow = awtWindow,
                             notice = windowNotice,
                             onNewWindow = { openInNewWindow(WindowDestination.Home) },
+                            query = searchState.query,
+                            searchFocus = searchFocus,
+                            requestSearchFocus = requestSearchFocus,
+                            onSearchFocusRequested = { requestSearchFocus = false },
+                            onQueryChange = {
+                                shell.exitImmersive()
+                                destination = Destination.SEARCH
+                                route = Route.Top
+                                searchViewModel.onQueryChange(it)
+                            },
+                            dark = themeVariant == ThemeVariant.DARK,
+                            onDarkChange = { dark ->
+                                val next = if (dark) ThemeVariant.DARK else ThemeVariant.LIGHT
+                                settingsStore.updateSettings { it.copy(theme = next.key) }
+                            },
+                            profile = profile,
+                            signedIn = signedIn,
+                            railExpanded = railExpanded,
+                            onToggleRail = { railExpanded = !railExpanded },
+                            onSettings = { shell.exitImmersive(); destination = Destination.SETTINGS; route = Route.Top },
+                            onAccount = { shell.exitImmersive(); destination = Destination.ACCOUNT; route = Route.Top },
                         )
                         UpdateBanner(
                             state = if (updateDismissed) UpdateState.Idle else updateState,
@@ -459,7 +507,6 @@ fun App(
                                 // Beside a playing video the width change is one step, not a sweep
                                 // that resizes the native surface on every frame.
                                 animateWidth = route !is Route.Stream && route !is Route.Multi && route !is Route.Vod,
-                                onToggleExpanded = { railExpanded = !railExpanded },
                                 selected = destination,
                                 onSelect = {
                                     destination = it
@@ -501,13 +548,13 @@ fun App(
                                 is Route.Stream -> StreamContent(
                                     koin = koin,
                                     channelLogin = r.login,
-                                    onBack = { route = Route.Channel(r.login) },
+                                    onBack = { route = if (r.backToDirectory) Route.Top else Route.Channel(r.login) },
                                     onRequestSignIn = {
                                         destination = Destination.ACCOUNT
                                         route = Route.Top
                                     },
                                     // Channel flipping swaps the stream in place.
-                                    onFlip = { login -> route = Route.Stream(login) },
+                                    onFlip = { login -> route = r.copy(login = login) },
                                     onOpenMultiView = {
                                         shell.exitImmersive()
                                         if (registry.claimMultiGrid(windowId)) {
@@ -558,10 +605,13 @@ fun App(
                                     Destination.HOME -> HomeContent(
                                         koin = koin,
                                         onOpenChannel = { login -> openChannel(login) },
+                                        onWatchLive = { login ->
+                                            if (ctrlHeld()) openInNewWindow(WindowDestination.Stream(login))
+                                            else route = Route.Stream(login, backToDirectory = true)
+                                        },
                                         onResumeVod = { launch -> route = Route.Vod(launch) },
                                         onOpenCategory = { gameId, gameName -> openCategory(gameId, gameName) },
                                         onOpenBrowse = { destination = Destination.BROWSE },
-                                        onSignIn = { destination = Destination.ACCOUNT },
                                     )
                                     Destination.FOLLOWING -> FollowingContent(
                                         viewModel = railVm,
@@ -573,16 +623,12 @@ fun App(
                                     )
                                     Destination.BROWSE -> BrowseContent(koin = koin, onOpenCategory = { gameId, gameName -> openCategory(gameId, gameName) })
                                     Destination.SEARCH -> SearchContent(
-                                        koin = koin,
+                                        viewModel = searchViewModel,
                                         onOpenChannel = { login ->
                                             flipOrigin.record(emptyList()) // search results are not a row to flip through
                                             openChannel(login)
                                         },
-                                        initialQuery = searchSeed,
-                                        onOpenCategory = { gameId, gameName, query ->
-                                            searchSeed = query
-                                            openCategory(gameId, gameName)
-                                        },
+                                        onOpenCategory = { gameId, gameName -> openCategory(gameId, gameName) },
                                     )
                                     Destination.SETTINGS -> SettingsContent(koin = koin, onExit = onQuit)
                                     Destination.ACCOUNT -> LoginContent(koin = koin)
@@ -612,7 +658,26 @@ private fun CustomTitleBar(
     awtWindow: AwtWindow,
     notice: String?,
     onNewWindow: () -> Unit,
+    query: String,
+    searchFocus: FocusRequester,
+    requestSearchFocus: Boolean,
+    onSearchFocusRequested: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    dark: Boolean,
+    onDarkChange: (Boolean) -> Unit,
+    profile: ChannelInfo?,
+    signedIn: Boolean,
+    railExpanded: Boolean,
+    onToggleRail: () -> Unit,
+    onSettings: () -> Unit,
+    onAccount: () -> Unit,
 ) {
+    LaunchedEffect(requestSearchFocus) {
+        if (requestSearchFocus) {
+            searchFocus.requestFocus()
+            onSearchFocusRequested()
+        }
+    }
     val c = PureTvTheme.colors
 
     Row(
@@ -720,12 +785,15 @@ private fun CustomTitleBar(
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AppMark(size = 26.dp, corner = 9.dp)
-            Spacer(Modifier.width(10.dp))
+            Image(remember { createAppIcon() }, contentDescription = null, modifier = Modifier.size(29.dp))
+            Spacer(Modifier.width(6.dp))
             Text(
-                "PureTV for Twitch",
-                color = c.onSurfaceVariant,
-                style = MaterialTheme.typography.labelMedium,
+                PRIMARY_WINDOW_TITLE,
+                color = c.onSurface,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             if (notice != null) {
                 Spacer(Modifier.width(16.dp))
@@ -739,7 +807,24 @@ private fun CustomTitleBar(
             }
         }
 
-        // Window control buttons, outside the drag zone so clicks are not swallowed
+        Box(Modifier.weight(1.7f).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+            SearchField(query, onQueryChange, searchFocus, Modifier.widthIn(max = 354.dp))
+        }
+        Spacer(Modifier.weight(0.5f))
+        ExpressiveIconButton(
+            icon = ExpressiveIcons.Menu,
+            contentDescription = if (railExpanded) "Collapse navigation" else "Expand navigation",
+            onClick = onToggleRail,
+            boxSize = 30.dp,
+            iconSize = 16.dp,
+        )
+        Spacer(Modifier.width(6.dp))
+        AppearanceSwitch(dark, onDarkChange)
+        Spacer(Modifier.width(9.dp))
+        ProfileMenu(profile, signedIn, onSettings, onAccount)
+        Spacer(Modifier.width(5.dp))
+
+        // Keep window controls outside the drag zone.
         WinButton(onClick = onNewWindow) { NewWindowIcon() }
         // macOS and Linux keep the system's own window buttons (see WindowChrome).
         if (WindowChrome.customFrame()) {
@@ -750,33 +835,6 @@ private fun CustomTitleBar(
             }
         }
         Spacer(Modifier.width(8.dp))
-    }
-}
-
-/**
- * The app mark: a rounded-square primary chip holding the PureTV "P". It morphs to a full
- * circle on hover, which is the smallest and most-seen instance of the shape
- * language the rest of the app is built on.
- */
-@Composable
-private fun AppMark(
-    size: androidx.compose.ui.unit.Dp,
-    corner: androidx.compose.ui.unit.Dp,
-) {
-    val c = PureTvTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val radius by animateDpAsState(if (hovered) size / 2 else corner, PureTvMotion.morph(), label = "appMark")
-
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(RoundedCornerShape(radius.coerceAtLeast(0.dp)))
-            .background(c.primary)
-            .hoverable(interaction),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(pureTvMark(withTv = size >= 40.dp), contentDescription = null, tint = c.onPrimary, modifier = Modifier.fillMaxSize(0.62f))
     }
 }
 
@@ -885,7 +943,6 @@ private fun NavigationRail(
     railVm: FollowedRailViewModel,
     expanded: Boolean,
     animateWidth: Boolean,
-    onToggleExpanded: () -> Unit,
     selected: Destination,
     onSelect: (Destination) -> Unit,
     onOpenChannel: (String) -> Unit,
@@ -915,33 +972,10 @@ private fun NavigationRail(
             .fillMaxHeight()
             .width(width)
             .clip(shapes.paneShape)
-            .background(c.surfaceContainer)
+            .background(c.surfaceLow)
             .clipToBounds()
-            .padding(vertical = 12.dp),
+            .padding(vertical = 8.dp),
     ) {
-        RailRow(
-            onClick = onToggleExpanded,
-            expanded = expanded,
-            height = 44.dp,
-            restRadius = shapes.pill,
-            hoverRadius = shapes.pillMorph,
-            color = Color.Transparent,
-            hoverColor = c.surfaceHigh,
-            icon = ExpressiveIcons.Menu,
-            iconTint = c.onSurface,
-            contentDescription = if (expanded) "Collapse navigation" else "Expand navigation",
-        ) {
-            Text(
-                "PureTV",
-                style = MaterialTheme.typography.titleLarge,
-                color = c.onSurface,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-
-        Spacer(Modifier.height(8.dp))
-
         if (resumable != null) {
             RailRow(
                 onClick = { onResumeVod(VodLaunch(resumable.vodId, resumable.channelLogin, resumable.title, resumable.thumbnailUrl)) },
@@ -966,19 +1000,19 @@ private fun NavigationRail(
             Spacer(Modifier.height(16.dp))
         }
 
-        Destination.entries.forEach { dest ->
+        listOf(Destination.HOME, Destination.FOLLOWING, Destination.BROWSE).forEach { dest ->
             val isSelected = dest == selected
             val liveCount = railState.live.size
             RailRow(
                 onClick = { onSelect(dest) },
                 expanded = expanded,
-                height = 44.dp,
-                restRadius = shapes.pill,
-                hoverRadius = shapes.pillMorph,
-                color = if (isSelected) c.secondaryContainer else Color.Transparent,
-                hoverColor = if (isSelected) c.secondaryContainer else c.surfaceHigh,
+                height = 34.dp,
+                restRadius = shapes.md,
+                hoverRadius = shapes.md,
+                color = if (isSelected) c.surfaceHigh else Color.Transparent,
+                hoverColor = if (isSelected) c.surfaceHigh else c.surfaceContainer,
                 icon = if (isSelected) dest.icon else dest.outlineIcon,
-                iconTint = if (isSelected) c.onSecondaryContainer else c.onSurfaceVariant,
+                iconTint = if (isSelected) c.onSurface else c.onSurfaceVariant,
                 contentDescription = dest.label,
                 trailing = {
                     // The live count belongs to Following and only means something when
@@ -990,7 +1024,7 @@ private fun NavigationRail(
                     dest.label,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isSelected) c.onSecondaryContainer else c.onSurfaceVariant,
+                    color = if (isSelected) c.onSurface else c.onSurfaceVariant,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,
@@ -1012,7 +1046,7 @@ private fun NavigationRail(
                 onToggleAlerts = { login ->
                     railSettingsStore.updateSettings { GoLiveAlerts.bellTapped(it, login) }
                 },
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 20.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp),
             )
         }
     }

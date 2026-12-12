@@ -283,12 +283,12 @@ class WindowDestinationTest {
     }
 
     @Test fun titlesNameTheScreen() {
-        assertEquals("PureTV for Twitch", windowTitle(0, screenName(Route.Top, Destination.HOME)))
-        assertEquals("Search - PureTV for Twitch", windowTitle(0, screenName(Route.Top, Destination.SEARCH)))
-        assertEquals("forsen - PureTV 2", windowTitle(2, screenName(Route.Channel("forsen"), Destination.HOME)))
-        assertEquals("forsen (live) - PureTV 1", windowTitle(1, screenName(Route.Stream("forsen"), Destination.HOME)))
-        assertEquals("PureTV 3", windowTitle(3, null))
-        assertEquals("Video - PureTV 1", windowTitle(1, screenName(Route.Vod(VodLaunch("1", "a", "", "")), Destination.HOME)))
+        assertEquals("Twitch Premium", windowTitle(0, screenName(Route.Top, Destination.HOME)))
+        assertEquals("Search - Twitch Premium", windowTitle(0, screenName(Route.Top, Destination.SEARCH)))
+        assertEquals("forsen - Twitch Premium 2", windowTitle(2, screenName(Route.Channel("forsen"), Destination.HOME)))
+        assertEquals("forsen (live) - Twitch Premium 1", windowTitle(1, screenName(Route.Stream("forsen"), Destination.HOME)))
+        assertEquals("Twitch Premium 3", windowTitle(3, null))
+        assertEquals("Video - Twitch Premium 1", windowTitle(1, screenName(Route.Vod(VodLaunch("1", "a", "", "")), Destination.HOME)))
     }
 }
 

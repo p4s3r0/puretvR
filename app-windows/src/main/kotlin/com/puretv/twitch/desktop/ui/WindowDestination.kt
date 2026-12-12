@@ -67,7 +67,7 @@ private inline fun loginOrHome(login: String, build: (String) -> StartScreen): S
 }
 
 /** The main window's title; a second launch finds the running copy by it. */
-const val PRIMARY_WINDOW_TITLE = "PureTV for Twitch"
+const val PRIMARY_WINDOW_TITLE = "Twitch Premium"
 
 /**
  * The words in a window's title for the screen it shows, so Alt+Tab tells windows apart.
@@ -87,6 +87,6 @@ internal fun screenName(route: Route, tab: Destination): String? = when (route) 
  * launch looks for it by that name); other windows are told apart by their number.
  */
 fun windowTitle(slot: Int, screen: String?): String {
-    val base = if (slot == 0) PRIMARY_WINDOW_TITLE else "PureTV $slot"
+    val base = if (slot == 0) PRIMARY_WINDOW_TITLE else "$PRIMARY_WINDOW_TITLE $slot"
     return if (screen.isNullOrBlank()) base else "$screen - $base"
 }

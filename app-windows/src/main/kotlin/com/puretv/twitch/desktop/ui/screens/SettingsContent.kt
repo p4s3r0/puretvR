@@ -14,20 +14,15 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.graphicsLayer
 import com.puretv.twitch.desktop.ui.components.AnimatedReveal
 import com.puretv.twitch.desktop.ui.theme.PureTvMotion
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -77,13 +72,10 @@ import com.puretv.twitch.desktop.ui.components.ExpressiveSwitch
 import com.puretv.twitch.desktop.ui.components.FollowsBackupPanel
 import com.puretv.twitch.desktop.ui.components.PageTitle
 import com.puretv.twitch.desktop.ui.components.SegmentedToggle
-import com.puretv.twitch.desktop.ui.components.expressiveClickable
 import com.puretv.twitch.desktop.ui.rememberDesktopViewModel
 import com.puretv.twitch.desktop.ui.theme.PureTvTheme
 import com.puretv.twitch.desktop.ui.theme.PureTvType
 import com.puretv.twitch.desktop.ui.theme.ShapeIntensity
-import com.puretv.twitch.desktop.ui.theme.ThemeVariant
-import com.puretv.twitch.desktop.ui.theme.themeColors
 import com.puretv.twitch.desktop.update.UpdateInfo
 import com.puretv.twitch.desktop.update.UpdateManager
 import com.puretv.twitch.desktop.update.UpdateState
@@ -105,16 +97,10 @@ fun SettingsContent(koin: Koin, onExit: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(top = 24.dp, start = 24.dp, end = 24.dp, bottom = 32.dp),
+            .padding(16.dp),
     ) {
         PageTitle("Settings")
         Spacer(Modifier.height(20.dp))
-
-        ColourPanel(
-            currentVariant = ThemeVariant.fromKey(state.settings.theme),
-            onSelect = { variant -> settingsStore.updateSettings { it.copy(theme = variant.key) } },
-        )
-        Spacer(Modifier.height(16.dp))
 
         ShapeAndMotionPanel(
             currentIntensity = ShapeIntensity.fromKey(state.settings.shapeIntensity),
@@ -211,7 +197,7 @@ fun SettingsContent(koin: Koin, onExit: () -> Unit) {
             onCopyDiagnostics = {
                 val report = Diagnostics.report(
                     listOf(
-                        "App" to "PureTV ${updateManager.currentVersion}, player ${state.settings.playbackBackend}, " +
+                        "App" to "Twitch Premium ${updateManager.currentVersion}, player ${state.settings.playbackBackend}, " +
                             "signed in: ${if (state.isLoggedIn) "yes" else "no"}",
                         "Stream proxy" to runCatching { koin.get<LocalStreamProxy>().diagnosticsSummary() }
                             .getOrDefault("(not started)"),
@@ -229,106 +215,6 @@ fun SettingsContent(koin: Koin, onExit: () -> Unit) {
 }
 
 // ── Colour ───────────────────────────────────────────────────────────────────────
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ColourPanel(currentVariant: ThemeVariant, onSelect: (ThemeVariant) -> Unit) {
-    val c = PureTvTheme.colors
-    ExpressivePanel {
-        Column {
-            Text("Colour", style = MaterialTheme.typography.titleLarge, color = c.onSurface)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "PureTV derives its whole scheme from one source colour, the way Material dynamic " +
-                    "colour does. Pick a palette and every surface, container and accent re-tones together.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = c.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(20.dp))
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                ThemeVariant.entries.forEach { variant ->
-                    ColourSwatch(
-                        variant = variant,
-                        selected = variant == currentVariant,
-                        onClick = { onSelect(variant) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * One palette tile. Always previews its OWN colours ([themeColors] keyed by
- * [variant]), never the currently active theme, so every swatch shows what
- * picking it would actually look like. Only the selection ring uses the active
- * theme's primary, because that ring is app chrome, not palette preview.
- */
-@Composable
-private fun ColourSwatch(variant: ThemeVariant, selected: Boolean, onClick: () -> Unit) {
-    val c = PureTvTheme.colors
-    val vc = themeColors[variant]!!
-    val interaction = remember { MutableInteractionSource() }
-
-    Column(
-        modifier = Modifier
-            .width(176.dp)
-            .expressiveClickable(
-                interaction = interaction,
-                onClick = onClick,
-                restRadius = PureTvTheme.shapes.sm,
-                hoverRadius = PureTvTheme.shapes.sm,
-                color = if (selected) c.primary else Color.Transparent,
-                pressScale = 1f,
-            )
-            .padding(4.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(PureTvTheme.shapes.mdShape)
-                .background(vc.surfaceLow)
-                .padding(16.dp),
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(
-                    Modifier.weight(2f).height(56.dp).clip(PureTvTheme.shapes.mdShape).background(vc.primary),
-                )
-                Box(
-                    Modifier.weight(1f).height(56.dp).clip(PureTvTheme.shapes.mdShape)
-                        .background(vc.secondaryContainer),
-                )
-                Box(
-                    Modifier.weight(1f).height(56.dp).clip(PureTvTheme.shapes.mdShape)
-                        .background(vc.tertiaryContainer),
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // The check grows in beside the name as the ring arrives, rather than the
-                // name jumping sideways. Its gap lives inside it so the spacing goes with it.
-                AnimatedVisibility(
-                    visible = selected,
-                    enter = fadeIn(PureTvMotion.fade(PureTvMotion.Fast)) + expandHorizontally(PureTvMotion.resize(), expandFrom = Alignment.Start),
-                    exit = fadeOut(PureTvMotion.fade(PureTvMotion.Fast)) + shrinkHorizontally(PureTvMotion.resize(), shrinkTowards = Alignment.Start),
-                ) {
-                    Icon(
-                        ExpressiveIcons.CheckCircle,
-                        contentDescription = null,
-                        tint = vc.primary,
-                        modifier = Modifier.padding(end = 8.dp).size(20.dp),
-                    )
-                }
-                Text(variant.displayName, style = MaterialTheme.typography.titleMedium, color = vc.onSurface)
-            }
-            Text(variant.seed, style = PureTvType.data, color = vc.onSurfaceVariant)
-        }
-    }
-}
 
 // ── Shape & motion ─────────────────────────────────────────────────────────────────
 
@@ -763,7 +649,7 @@ private fun AboutPanel(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column {
-                    Text("PureTV for Twitch", style = MaterialTheme.typography.titleLarge, color = c.onSurface)
+                    Text("Twitch Premium", style = MaterialTheme.typography.titleLarge, color = c.onSurface)
                     Text("v$version", style = PureTvType.data, color = c.onSurfaceVariant)
                 }
                 if (updateState is UpdateState.Idle) {
