@@ -2,7 +2,14 @@
 
 This is a fork of [PureTV by dhawal-ss](https://github.com/dhawal-ss/puretv) with a redesigned desktop interface. It adds a compact stream grid, a darker palette, a light/dark switch, smaller player and chat controls, and subtle rounded corners.
 
+## macOS and iOS
+
+- **macOS** runs on Apple Silicon Macs. The desktop app includes the compact layout, dark and light themes, and stream playback with chat.
+- **iOS** runs on iPhone with Twitch sign-in, followed channels, channel search, fullscreen live playback, and live chat. Sign the IPA before sideloading it.
+
 ## Desktop redesign
+
+The screenshots below show the redesigned app running on macOS.
 
 ### Home in dark mode
 
@@ -15,6 +22,14 @@ This is a fork of [PureTV by dhawal-ss](https://github.com/dhawal-ss/puretv) wit
 ### Stream and chat
 
 ![PureTV Restyled stream view with compact playback controls and chat alongside the video](docs/images/restyled-player.jpg)
+
+### Browse categories
+
+![PureTV Restyled Browse screen with a dense grid of Twitch categories and viewer counts](docs/images/restyled-browse.jpg)
+
+### Appearance and playback settings
+
+![PureTV Restyled Settings screen showing corner styles, stream quality, and audio controls](docs/images/restyled-appearance.jpg)
 
 ## What you get
 
@@ -30,7 +45,7 @@ This is a fork of [PureTV by dhawal-ss](https://github.com/dhawal-ss/puretv) wit
 
 ## Build it yourself
 
-Kotlin Multiplatform. A shared `core` module holds the API client, sign-in, ad-block engine and chat; each app builds its own UI on top. The desktop app (Windows, macOS, Linux; the module is still called `app-windows`) uses Compose Multiplatform with VLC, Android and TV use Jetpack Compose with ExoPlayer.
+Kotlin Multiplatform. A shared `core` module holds the API client, sign-in, ad-block engine and chat; each app builds its own UI on top. The desktop app (Windows, macOS, Linux; the module is still called `app-windows`) uses Compose Multiplatform with VLC, Android and Android TV use Jetpack Compose with ExoPlayer. The iOS and Apple TV targets use SwiftUI and AVPlayer.
 
 ```bash
 ./gradlew :app-windows:run          # desktop, needs JDK 17 and VLC

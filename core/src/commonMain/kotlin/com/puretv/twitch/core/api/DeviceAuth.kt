@@ -94,13 +94,13 @@ object DeviceAuth {
      * Twitch ignores the secret for a public client, so sending it is safe either
      * way.
      */
-    fun refreshForm(clientId: String, refreshToken: String, clientSecret: String): List<Pair<String, String>> =
-        listOf(
-            "client_id" to clientId,
-            "client_secret" to clientSecret,
-            "grant_type" to "refresh_token",
-            "refresh_token" to refreshToken,
-        )
+    fun refreshForm(clientId: String, refreshToken: String, clientSecret: String?): List<Pair<String, String>> =
+        buildList {
+            add("client_id" to clientId)
+            if (clientSecret != null) add("client_secret" to clientSecret)
+            add("grant_type" to "refresh_token")
+            add("refresh_token" to refreshToken)
+        }
 
     suspend fun requestDeviceCode(
         http: HttpClient,
@@ -131,7 +131,7 @@ object DeviceAuth {
         http: HttpClient,
         refreshToken: String,
         clientId: String = TwitchConfig.CLIENT_ID,
-        clientSecret: String = TwitchConfig.CLIENT_SECRET,
+        clientSecret: String? = TwitchConfig.CLIENT_SECRET,
     ): TokenResponse {
         val response = http.submitForm(
             url = "${TwitchConfig.AUTH_BASE}/token",

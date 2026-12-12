@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
@@ -21,13 +22,7 @@ import androidx.compose.ui.unit.sp
 /**
  * PureTV's Material 3 Expressive design system, phone edition.
  *
- * The role names, hex values and shape scale here are byte-identical to the
- * desktop app's `DesktopTheme.kt` and the TV app's `TvTheme.kt`. They are
- * deliberately duplicated rather than extracted: `core` is a KMP module without
- * Compose, and Android, TV and Desktop each wire a different `MaterialTheme`
- * (`androidx.compose.material3`, `androidx.tv.material3`, and Compose Desktop's
- * material3 respectively). Sharing the wiring is not possible; sharing the
- * numbers by keeping the three tables in lockstep is.
+ * Android owns its Material theme and uses the fork’s compact shape scale.
  *
  * What makes it Expressive rather than plain Material 3:
  *
@@ -100,7 +95,8 @@ data class PureTvAndroidColors(
  * so the derivation is visible rather than magic.
  */
 enum class ThemeVariant(val key: String, val displayName: String, val seed: String) {
-    VIOLET_DUSK("dark", "Violet Dusk", "#7C5CDB"),
+    VIOLET_DUSK("dark", "Dark", "#9146FF"),
+    VIOLET_LIGHT("light", "Light", "#6F2DEC"),
     EMBER("ember", "Ember", "#B4501E"),
     TEAL_DEEP("teal", "Teal Deep", "#0E6E63"),
     AMOLED("amoled", "Pure Black", "#7C5CDB, true black"),
@@ -123,17 +119,30 @@ enum class ThemeVariant(val key: String, val displayName: String, val seed: Stri
 
 val themeColors: Map<ThemeVariant, PureTvAndroidColors> = mapOf(
     ThemeVariant.VIOLET_DUSK to PureTvAndroidColors(
-        primary = Color(0xFFCFBCFF), onPrimary = Color(0xFF371E73),
-        primaryContainer = Color(0xFF4F378B), onPrimaryContainer = Color(0xFFE9DDFF),
+        primary = Color(0xFFB88CFF), onPrimary = Color(0xFF16082E),
+        primaryContainer = Color(0xFF302045), onPrimaryContainer = Color(0xFFEDE0FF),
         secondary = Color(0xFFCBC2DB), onSecondary = Color(0xFF332D41),
         secondaryContainer = Color(0xFF4A4458), onSecondaryContainer = Color(0xFFE8DEF8),
         tertiary = Color(0xFFEFB8C8), onTertiary = Color(0xFF4A2532),
         tertiaryContainer = Color(0xFF633B48), onTertiaryContainer = Color(0xFFFFD8E4),
-        surface = Color(0xFF141218), onSurface = Color(0xFFE6E0E9), onSurfaceVariant = Color(0xFFCAC4D0),
-        surfaceLowest = Color(0xFF0F0D13), surfaceLow = Color(0xFF1D1B20),
-        surfaceContainer = Color(0xFF211F26), surfaceHigh = Color(0xFF2B2930), surfaceHighest = Color(0xFF36343B),
-        outline = Color(0xFF938F99), outlineVariant = Color(0xFF49454F),
-        error = Color(0xFFFFB4AB), errorContainer = Color(0xFF93000A), onErrorContainer = Color(0xFFFFDAD6),
+        surface = Color(0xFF0C0C0D), onSurface = Color(0xFFF5F5F5), onSurfaceVariant = Color(0xFFBABABA),
+        surfaceLowest = Color(0xFF050505), surfaceLow = Color(0xFF101010),
+        surfaceContainer = Color(0xFF161616), surfaceHigh = Color(0xFF1D1D1D), surfaceHighest = Color(0xFF242424),
+        outline = Color(0xFF8A8A8A), outlineVariant = Color(0xFF343434),
+        error = Color(0xFFFF9696), errorContainer = Color(0xFFB01924), onErrorContainer = Color(0xFFFFFFFF),
+    ),
+    ThemeVariant.VIOLET_LIGHT to PureTvAndroidColors(
+        primary = Color(0xFF6629D5), onPrimary = Color(0xFFFFFFFF),
+        primaryContainer = Color(0xFFEADDFF), onPrimaryContainer = Color(0xFF251047),
+        secondary = Color(0xFF5C526C), onSecondary = Color(0xFFFFFFFF),
+        secondaryContainer = Color(0xFFE8E1F0), onSecondaryContainer = Color(0xFF241E2D),
+        tertiary = Color(0xFF66537E), onTertiary = Color(0xFFFFFFFF),
+        tertiaryContainer = Color(0xFFEBDDFF), onTertiaryContainer = Color(0xFF281744),
+        surface = Color(0xFFFFFFFF), onSurface = Color(0xFF131313), onSurfaceVariant = Color(0xFF525252),
+        surfaceLowest = Color(0xFFF8F8F8), surfaceLow = Color(0xFFF2F2F2),
+        surfaceContainer = Color(0xFFECECEC), surfaceHigh = Color(0xFFE6E6E6), surfaceHighest = Color(0xFFDFDFDF),
+        outline = Color(0xFF777777), outlineVariant = Color(0xFFCFCFCF),
+        error = Color(0xFFA51926), errorContainer = Color(0xFFB01924), onErrorContainer = Color(0xFFFFFFFF),
     ),
     ThemeVariant.EMBER to PureTvAndroidColors(
         primary = Color(0xFFFFB68F), onPrimary = Color(0xFF522300),
@@ -215,15 +224,15 @@ data class PureTvShapeScale(
     val hero: Dp,
     val heroMorph: Dp,
 ) {
-    val xs: Dp = 8.dp
-    val sm: Dp = 12.dp
-    val md: Dp = 16.dp
-    val thumb: Dp = 14.dp
-    val pill: Dp = 999.dp
-    val pillMorph: Dp = 14.dp
+    val xs: Dp = 3.dp
+    val sm: Dp = 4.dp
+    val md: Dp = 6.dp
+    val thumb: Dp = 6.dp
+    val pill: Dp = 5.dp
+    val pillMorph: Dp = 7.dp
 
     /** Bottom sheets and the bottom navigation bar. */
-    val pane: Dp = 28.dp
+    val pane: Dp = 8.dp
 
     val cardShape get() = RoundedCornerShape(card)
     val heroShape get() = RoundedCornerShape(hero)
@@ -235,9 +244,9 @@ data class PureTvShapeScale(
 }
 
 val shapeScale: Map<ShapeIntensity, PureTvShapeScale> = mapOf(
-    ShapeIntensity.CALM to PureTvShapeScale(card = 12.dp, cardMorph = 20.dp, hero = 20.dp, heroMorph = 26.dp),
-    ShapeIntensity.EXPRESSIVE to PureTvShapeScale(card = 20.dp, cardMorph = 32.dp, hero = 28.dp, heroMorph = 40.dp),
-    ShapeIntensity.MAXIMAL to PureTvShapeScale(card = 28.dp, cardMorph = 48.dp, hero = 48.dp, heroMorph = 64.dp),
+    ShapeIntensity.CALM to PureTvShapeScale(card = 4.dp, cardMorph = 5.dp, hero = 5.dp, heroMorph = 6.dp),
+    ShapeIntensity.EXPRESSIVE to PureTvShapeScale(card = 5.dp, cardMorph = 7.dp, hero = 6.dp, heroMorph = 8.dp),
+    ShapeIntensity.MAXIMAL to PureTvShapeScale(card = 6.dp, cardMorph = 8.dp, hero = 7.dp, heroMorph = 8.dp),
 )
 
 // ---- Typography --------------------------------------------------------------
@@ -322,7 +331,8 @@ fun PureTvTheme(
     // Mirror the roles into Material's own scheme so the stock components still
     // in use (progress indicators, text selection, ripple fallbacks) tone with
     // the rest of the app instead of falling back to baseline purple.
-    val scheme = darkColorScheme(
+    val baseScheme = if (variant == ThemeVariant.VIOLET_LIGHT) lightColorScheme() else darkColorScheme()
+    val scheme = baseScheme.copy(
         primary = colors.primary,
         onPrimary = colors.onPrimary,
         primaryContainer = colors.primaryContainer,

@@ -30,6 +30,7 @@ import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import org.koin.dsl.module
+import kotlin.concurrent.Volatile
 
 /**
  * SECTION 11 — shared Koin modules. `coreModule` is platform-agnostic;

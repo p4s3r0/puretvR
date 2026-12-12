@@ -78,6 +78,15 @@ class DeviceAuthTest {
     }
 
     @Test
+    fun refreshForm_omits_client_secret_for_public_client() {
+        val form = DeviceAuth.refreshForm("CID", "RT", clientSecret = null).toMap()
+        assertEquals(
+            mapOf("client_id" to "CID", "grant_type" to "refresh_token", "refresh_token" to "RT"),
+            form,
+        )
+    }
+
+    @Test
     fun parseDeviceCode_reads_all_fields() {
         val body = """
             {"device_code":"DC","user_code":"ABCD-1234",

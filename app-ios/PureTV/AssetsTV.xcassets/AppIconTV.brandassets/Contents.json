@@ -1,0 +1,26 @@
+{
+  "assets": [
+    {
+      "idiom": "tv",
+      "size": "400x240",
+      "filename": "Home.imagestack",
+      "role": "primary-app-icon"
+    },
+    {
+      "idiom": "tv",
+      "size": "1280x768",
+      "filename": "Store.imagestack",
+      "role": "primary-app-icon"
+    },
+    {
+      "idiom": "tv",
+      "size": "1920x720",
+      "filename": "TopShelf.imageset",
+      "role": "top-shelf-image"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

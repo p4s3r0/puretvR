@@ -88,10 +88,18 @@ kotlin {
     }
     jvm("desktop")
 
+    listOf(iosArm64(), iosSimulatorArm64(), tvosArm64(), tvosSimulatorArm64()).forEach { target ->
+        target.binaries.framework {
+            baseName = "PureTVCore"
+            isStatic = true
+        }
+    }
+
     sourceSets {
         commonMain {
             kotlin.srcDir(generateTwitchSecrets)
             dependencies {
+                implementation(libs.atomicfu)
                 implementation(libs.kotlin.stdlib)
                 implementation(libs.kotlinx.coroutines.core)
                 implementation(libs.kotlinx.serialization.json)
@@ -113,6 +121,9 @@ kotlin {
             dependencies {
                 implementation(libs.ktor.client.okhttp)
             }
+        }
+        appleMain.dependencies {
+            implementation(libs.ktor.client.darwin)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

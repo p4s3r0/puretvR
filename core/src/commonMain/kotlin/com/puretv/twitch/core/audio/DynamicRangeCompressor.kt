@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.log10
 import kotlin.math.pow
+import kotlin.concurrent.Volatile
 
 /**
  * The phone and TV audio normalizer: a stereo-linked peak compressor followed by

@@ -1,5 +1,7 @@
 package com.puretv.twitch.core.adblock
 
+import kotlin.concurrent.Volatile
+
 /**
  * DEBUG-only helper to exercise the ad-block path on demand during a live smoke,
  * without waiting for a real Twitch ad break. Off by default; the Android debug

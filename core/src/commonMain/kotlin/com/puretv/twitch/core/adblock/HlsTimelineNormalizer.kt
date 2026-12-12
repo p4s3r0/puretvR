@@ -1,6 +1,7 @@
 package com.puretv.twitch.core.adblock
 
-import kotlin.jvm.Synchronized
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlin.math.max
 import kotlin.math.roundToLong
 
@@ -29,14 +30,14 @@ data class HlsTimelineResult(
  * are trimmed while keeping discontinuity numbering valid.
  */
 class HlsTimelineNormalizer(private val maxEntries: Int = 32) {
+    private val lock = SynchronizedObject()
     // Insertion order doubles as recency: every normalize() re-inserts its key,
     // so the first entry is always the least recently used one to evict.
     private val sequenceFloors = LinkedHashMap<String, Long>()
 
-    @Synchronized
-    fun normalize(key: String, playlist: String): HlsTimelineResult {
+    fun normalize(key: String, playlist: String): HlsTimelineResult = synchronized(lock) {
         val mediaSequence = parseLongHeader(playlist, MEDIA_SEQUENCE)
-            ?: return HlsTimelineResult(playlist, false, 0, null)
+            ?: return@synchronized HlsTimelineResult(playlist, false, 0, null)
         val canonicalSequence = parseLongHeader(playlist, TWITCH_LIVE_SEQUENCE)
             ?: parseDoubleHeader(playlist, TWITCH_ELAPSED_SECONDS)
                 ?.div(TWITCH_SEGMENT_SECONDS)
@@ -64,7 +65,7 @@ class HlsTimelineNormalizer(private val maxEntries: Int = 32) {
         while (sequenceFloors.size > maxEntries) {
             sequenceFloors.remove(sequenceFloors.entries.first().key)
         }
-        return HlsTimelineResult(content, normalized, trimmed, currentSequence)
+        HlsTimelineResult(content, normalized, trimmed, currentSequence)
     }
 
     private fun trimLeadingSegments(playlist: String, sequenceFloor: Long): Pair<String, Int> {

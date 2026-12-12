@@ -204,7 +204,13 @@ class MainActivity : ComponentActivity() {
             store.flow
                 .catch { e -> Log.w(TAG, "Theme setting unreadable, keeping the default", e) }
                 .collect { settings ->
-                    themeVariant.value = ThemeVariant.fromKey(settings.theme)
+                    val variant = ThemeVariant.fromKey(settings.theme)
+                    themeVariant.value = variant
+                    val light = variant == ThemeVariant.VIOLET_LIGHT
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = light
+                        isAppearanceLightNavigationBars = light
+                    }
                     shapeIntensity.value = ShapeIntensity.fromKey(settings.shapeIntensity)
                     animateEmotes.value = settings.animateEmotes
                 }

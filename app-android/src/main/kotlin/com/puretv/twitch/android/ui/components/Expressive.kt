@@ -202,16 +202,12 @@ fun Modifier.expressiveClickable(
 
 enum class ExpressiveButtonStyle { Filled, Tonal, Outlined, Text, FilledTertiary }
 
-/**
- * Heights follow the M3 Expressive button sizes. [Small] is 48dp rather than the
- * desktop's 40dp because 48dp is the Android minimum touch target, and a button
- * below it is a bug regardless of how it looks.
- */
+/** Compact visual spacing with a 48dp minimum touch target. */
 enum class ExpressiveButtonSize(val height: Dp, val hPad: Dp, val iconSize: Dp, val fontSize: TextUnit) {
-    Small(48.dp, 20.dp, 18.dp, 14.sp),
-    Medium(52.dp, 24.dp, 20.dp, 15.sp),
-    Large(56.dp, 28.dp, 22.dp, 16.sp),
-    XLarge(64.dp, 32.dp, 26.dp, 18.sp),
+    Small(48.dp, 8.dp, 18.dp, 14.sp),
+    Medium(48.dp, 10.dp, 20.dp, 15.sp),
+    Large(48.dp, 12.dp, 22.dp, 16.sp),
+    XLarge(52.dp, 14.dp, 24.dp, 18.sp),
 }
 
 @Composable
@@ -245,13 +241,13 @@ fun ExpressiveButton(
         verticalAlignment = Alignment.CenterVertically,
         // Centred, not merely spaced: a button stretched to fillMaxWidth would
         // otherwise pin its icon and label to the left edge.
-        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
         modifier = modifier
             .height(size.height)
             .expressiveClickable(
                 interaction = interaction,
                 onClick = onClick,
-                restRadius = size.height / 2,
+                restRadius = shapes.pill,
                 pressRadius = shapes.pillMorph,
                 color = bg,
                 borderWidth = if (style == ExpressiveButtonStyle.Outlined) 1.5.dp else 0.dp,
@@ -273,7 +269,7 @@ fun ExpressiveButton(
     }
 }
 
-/** Icon-only button. Round at rest, squircle under the finger. */
+/** Icon-only button with a small corner-radius change on press. */
 @Composable
 fun ExpressiveIconButton(
     icon: ImageVector,
@@ -310,7 +306,7 @@ fun ExpressiveIconButton(
             .expressiveClickable(
                 interaction = interaction,
                 onClick = onClick,
-                restRadius = boxSize / 2,
+                restRadius = shapes.pill,
                 pressRadius = shapes.pillMorph,
                 color = bg,
                 borderWidth = if (style == ExpressiveButtonStyle.Outlined) 1.5.dp else 0.dp,
@@ -464,7 +460,7 @@ fun <T> SegmentedToggle(
 fun LivePill(
     modifier: Modifier = Modifier,
     trailing: String? = null,
-    height: Dp = 24.dp,
+    height: Dp = 20.dp,
     pulse: Boolean = true,
     rollCount: Boolean = false,
 ) {
@@ -472,11 +468,11 @@ fun LivePill(
     Row(
         modifier
             .height(height)
-            .clip(CircleShape)
+            .clip(PureTvTheme.shapes.pillShape)
             .background(c.live)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         LiveDot(size = 6.dp, color = c.onLive, pulse = pulse)
         val label = if (trailing != null) "LIVE · $trailing" else "LIVE"
@@ -510,17 +506,17 @@ fun ShieldPill(
     text: String,
     modifier: Modifier = Modifier,
     icon: ImageVector = ExpressiveIcons.Shield,
-    height: Dp = 26.dp,
+    height: Dp = 20.dp,
 ) {
     val c = PureTvTheme.colors
     Row(
         modifier
             .height(height)
-            .clip(CircleShape)
+            .clip(PureTvTheme.shapes.pillShape)
             .background(c.tertiaryContainer)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Icon(icon, contentDescription = null, tint = c.onTertiaryContainer, modifier = Modifier.size(height * 0.55f))
         Text(text, style = PureTvType.badge, color = c.onTertiaryContainer, maxLines = 1)

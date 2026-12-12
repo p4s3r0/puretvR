@@ -3,7 +3,7 @@
 # version skew between Kotlin/Compose Multiplatform/AGP is the #1 failure mode.
 
 [versions]
-kotlin = "2.0.21"
+kotlin = "2.1.10"
 compose-multiplatform = "1.7.0"
 agp = "8.7.0"
 koin = "4.0.0"
@@ -22,6 +22,7 @@ workmanager = "2.10.0"
 coil = "3.0.4"
 
 [libraries]
+atomicfu = { module = "org.jetbrains.kotlinx:atomicfu", version = "0.23.2" }
 # Kotlin
 kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib", version.ref = "kotlin" }
 
@@ -39,6 +40,7 @@ koin-androidx-compose = { module = "io.insert-koin:koin-androidx-compose", versi
 
 # Ktor (networking in KMP)
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+ktor-client-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "ktor" }
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 ktor-client-websockets = { module = "io.ktor:ktor-client-websockets", version.ref = "ktor" }
 ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negotiation", version.ref = "ktor" }
@@ -112,4 +114,4 @@ compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "compose-m
 compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
-ksp = { id = "com.google.devtools.ksp", version = "2.0.21-1.0.28" }
+ksp = { id = "com.google.devtools.ksp", version = "2.1.10-1.0.31" }

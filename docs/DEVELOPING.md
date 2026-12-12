@@ -181,3 +181,48 @@ reads its own pinned `*-latest/*-version.json` manifest. None of them depend on
 the "Latest" pointer. The desktop updater also skips any release without a
 Windows installer as a backstop, but keep the flag right so the download button
 stays correct.
+
+## iOS preview
+
+Open `app-ios/PureTV.xcodeproj` and run the **PureTV** scheme on an Apple Silicon iOS
+simulator. The Xcode build compiles the shared Kotlin framework with Gradle, so
+use JDK 17 and set `ANDROID_HOME` to the SDK used by the shared Gradle project.
+
+For an unsigned simulator build from the repository root:
+
+```bash
+xcodebuild -project app-ios/PureTV.xcodeproj -scheme PureTV \
+  -configuration Debug -destination 'generic/platform=iOS Simulator' \
+  CODE_SIGNING_ALLOWED=NO build
+```
+
+The iOS app opens to followed channels and supports channel search, fullscreen
+live playback, Twitch device-code sign-in, and live chat. Its loopback HLS
+listener filters each media playlist with the shared ad cleaner and sends
+segment downloads directly to the CDN. An existing account needs to sign in
+again to grant chat access. VODs are still to be ported.
+
+For automatic Twitch session renewal on iOS, register a public client in the
+Twitch Developer Console and pass its client ID as
+`TWITCH_IOS_PUBLIC_CLIENT_ID=<client-id>` to `xcodebuild`. The default shared
+client can authorize a session but requires another sign-in when it expires.
+The iOS device-code flow never sends a client secret.
+To run on an iPhone or iPad, select your signing team for the app target in Xcode.
+
+## Apple TV
+
+The `PureTV-tvOS` scheme in `app-ios/PureTV.xcodeproj` builds the Apple TV app.
+It requires tvOS 17 or later and uses the same JDK and Android SDK setup as the
+iOS scheme.
+
+1. Connect the Mac and Apple TV to the same network. On Apple TV open
+   **Settings → Remotes and Devices → Remote App and Devices**.
+2. In Xcode open **Window → Devices and Simulators** (or **Xcode → Open
+   Developer Tool → Device Hub**) and pair with the Apple TV using the code on
+   the television.
+3. In **PureTV Restyled TV → Signing & Capabilities**, select your Apple
+   Account's team and enable automatic signing. Choose the `PureTV-tvOS` scheme
+   and your Apple TV as the run destination, then press **Run**.
+
+To sign in on the television, open the Twitch activation page on a phone or
+computer and enter the code shown by PureTV.

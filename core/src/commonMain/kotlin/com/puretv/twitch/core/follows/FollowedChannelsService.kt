@@ -10,6 +10,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+import kotlin.concurrent.Volatile
 
 /** Loads the followed rail. Interface so desktop ViewModels can fake it in tests. */
 interface FollowedChannelsSource {

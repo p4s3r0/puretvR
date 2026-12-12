@@ -1,11 +1,12 @@
 package com.puretv.twitch.core.stream
 
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlin.jvm.Synchronized
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -34,6 +35,7 @@ class PlayableStreamCache(
     private val ttl: Duration = 60.seconds,
     private val maxEntries: Int = 8,
 ) {
+    private val lock = SynchronizedObject()
     private class Entry(val result: Deferred<MasterPlaylistResult>, val createdAt: TimeMark)
 
     private class Body(val content: String, val fetchedAt: TimeMark)
@@ -61,28 +63,27 @@ class PlayableStreamCache(
     }
 
     /** Drops [channelLogin] so the next [get] mints a fresh session (retry after a playback failure). */
-    @Synchronized
     fun invalidate(channelLogin: String) {
-        entries.remove(channelLogin.lowercase())
+        synchronized(lock) {
+            entries.remove(channelLogin.lowercase())
+        }
     }
 
     /**
      * The master body for exactly [masterUrl] while it is fresh, else null.
      * Non-suspending so an OkHttp interceptor thread can call it directly.
      */
-    @Synchronized
-    fun masterBody(masterUrl: String): String? {
-        val body = bodies[masterUrl] ?: return null
-        if (body.fetchedAt.elapsedNow() < ttl) return body.content
+    fun masterBody(masterUrl: String): String? = synchronized(lock) {
+        val body = bodies[masterUrl] ?: return@synchronized null
+        if (body.fetchedAt.elapsedNow() < ttl) return@synchronized body.content
         bodies.remove(masterUrl)
-        return null
+        null
     }
 
-    @Synchronized
-    private fun entryFor(key: String): Entry {
+    private fun entryFor(key: String): Entry = synchronized(lock) {
         entries[key]?.let { existing ->
             // A failed Deferred reports isCancelled; never hand it out again.
-            if (!existing.result.isCancelled && existing.createdAt.elapsedNow() < ttl) return existing
+            if (!existing.result.isCancelled && existing.createdAt.elapsedNow() < ttl) return@synchronized existing
             entries.remove(key)
         }
         val entry = Entry(
@@ -94,17 +95,19 @@ class PlayableStreamCache(
         )
         entries[key] = entry
         while (entries.size > maxEntries) entries.remove(entries.keys.first())
-        return entry
+        entry
     }
 
-    @Synchronized
     private fun forget(key: String, entry: Entry) {
-        if (entries[key] === entry) entries.remove(key)
+        synchronized(lock) {
+            if (entries[key] === entry) entries.remove(key)
+        }
     }
 
-    @Synchronized
     private fun recordBody(result: MasterPlaylistResult) {
-        bodies[result.masterUrl] = Body(result.rawContent, timeSource.markNow())
-        while (bodies.size > maxEntries) bodies.remove(bodies.keys.first())
+        synchronized(lock) {
+            bodies[result.masterUrl] = Body(result.rawContent, timeSource.markNow())
+            while (bodies.size > maxEntries) bodies.remove(bodies.keys.first())
+        }
     }
 }

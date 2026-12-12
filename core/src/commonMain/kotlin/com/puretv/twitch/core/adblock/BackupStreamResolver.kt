@@ -99,7 +99,7 @@ class BackupStreamResolver(
                 continue
             }
             if (!AdMarkers.containsAds(media)) {
-                return BackupResult(playerType = playerType, mediaPlaylist = media)
+                return BackupResult(playerType = playerType, mediaPlaylist = media, variantUrl = variantUrl)
             }
         }
         return null
@@ -156,5 +156,5 @@ class BackupStreamResolver(
         cacheLock.withLock { masterCache.remove("$channelLogin|$playerType") }
     }
 
-    data class BackupResult(val playerType: String, val mediaPlaylist: String)
+    data class BackupResult(val playerType: String, val mediaPlaylist: String, val variantUrl: String)
 }

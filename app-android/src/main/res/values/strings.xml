@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PureTV for Twitch</string>
+    <string name="app_name">PureTV Restyled</string>
     <string name="tagline">Twitch. No ads. No nonsense.</string>
     <string name="ad_blocked">AD BLOCKED</string>
     <string name="ad_filtered">AD FILTERED</string>

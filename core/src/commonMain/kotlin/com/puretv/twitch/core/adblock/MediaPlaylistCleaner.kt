@@ -49,6 +49,8 @@ class MediaPlaylistCleaner(
     private val pause: suspend (Long) -> Unit = { delay(it) },
     /** The low-latency setting, read on every refresh. */
     private val lowLatency: () -> Boolean = { false },
+    /** A player that serves playlists from a different URL can rebase each source before stitching. */
+    private val preparePlaylist: (url: String, content: String) -> String = { _, content -> content },
 ) {
     private val timeline = HlsTimelineNormalizer()
 
@@ -86,7 +88,7 @@ class MediaPlaylistCleaner(
         isCancelled: () -> Boolean = { false },
         singleRendition: Boolean = false,
     ): Result {
-        var result = cleanOnce(raw, channelLogin, quality, forceAd, singleRendition)
+        var result = cleanOnce(preparePlaylist(variantUrl, raw), channelLogin, quality, forceAd, singleRendition)
         if (holdEmptyWindows && result.strategy == Strategy.STRIP && segmentCount(result.content) == 0) {
             result = hold(variantUrl, result, channelLogin, quality, forceAd, isCancelled, singleRendition)
         }
@@ -124,7 +126,7 @@ class MediaPlaylistCleaner(
             if (backup != null) {
                 adBlockEngine.reportAdBlocked(channelLogin)
                 return Result(
-                    atLiveEdge(backup.mediaPlaylist, singleRendition),
+                    atLiveEdge(preparePlaylist(backup.variantUrl, backup.mediaPlaylist), singleRendition),
                     Strategy.BACKUP,
                     backupPlayerType = backup.playerType,
                 )
@@ -166,7 +168,7 @@ class MediaPlaylistCleaner(
             // holding and let the player's own error handling take over.
             if (!response.status.isSuccess()) break
             val fresh = runCatching { response.bodyAsText() }.getOrNull() ?: continue
-            latest = cleanOnce(fresh, channelLogin, quality, forceAd, singleRendition)
+            latest = cleanOnce(preparePlaylist(variantUrl, fresh), channelLogin, quality, forceAd, singleRendition)
             if (segmentCount(latest.content) > 0) break
         }
         return latest.copy(heldMs = nowMs() - startedAt)

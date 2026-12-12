@@ -1,6 +1,7 @@
 package com.puretv.twitch.core.playback
 
 import kotlinx.coroutines.delay
+import kotlin.concurrent.Volatile
 
 /** Which way a channel flip steps through the ring: channel up is [NEXT], channel down is [PREVIOUS]. */
 enum class FlipDirection { NEXT, PREVIOUS }

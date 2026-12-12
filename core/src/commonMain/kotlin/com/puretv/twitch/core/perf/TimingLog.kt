@@ -1,7 +1,9 @@
 package com.puretv.twitch.core.perf
 
-import kotlin.jvm.Synchronized
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlin.time.TimeSource
+import kotlin.concurrent.Volatile
 
 /**
  * Local-only timing marks for the moments viewers feel: how long the app takes
@@ -31,13 +33,15 @@ object TimingLog {
  * hence the lock.
  */
 class StreamOpenTiming(private val channel: String) {
+    private val lock = SynchronizedObject()
     private val started = TimeSource.Monotonic.markNow()
     private val logged = HashSet<String>()
 
-    @Synchronized
     fun mark(stage: String) {
-        if (logged.add(stage)) {
-            TimingLog.log("stream.$stage", started.elapsedNow().inWholeMilliseconds, channel)
+        synchronized(lock) {
+            if (logged.add(stage)) {
+                TimingLog.log("stream.$stage", started.elapsedNow().inWholeMilliseconds, channel)
+            }
         }
     }
 }

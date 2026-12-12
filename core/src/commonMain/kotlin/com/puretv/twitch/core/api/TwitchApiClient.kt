@@ -36,6 +36,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.random.Random
+import kotlin.concurrent.Volatile
 
 /**
  * Thin wrapper over the Twitch Helix REST API.
@@ -51,8 +52,12 @@ import kotlin.random.Random
  */
 class TwitchApiClient(
     private val httpClient: HttpClient,
+    private val clientId: String,
     private val tokenProvider: () -> String?,
 ) {
+    constructor(httpClient: HttpClient, tokenProvider: () -> String?) :
+        this(httpClient, TwitchConfig.CLIENT_ID, tokenProvider)
+
     private suspend fun authedClient() = httpClient.also { /* headers attached per-request below */ }
 
     /**
@@ -77,7 +82,7 @@ class TwitchApiClient(
         params: Map<String, String?> = emptyMap(),
     ): T = withRateLimitRetry {
         authedClient().get("${TwitchConfig.API_BASE}$path") {
-            header("Client-Id", TwitchConfig.CLIENT_ID)
+            header("Client-Id", clientId)
             tokenProvider()?.let { header("Authorization", "Bearer $it") }
             params.forEach { (k, v) -> if (v != null) parameter(k, v) }
         }.body()
@@ -92,7 +97,7 @@ class TwitchApiClient(
     ): List<StreamInfo> {
         val resp: HelixEnvelope<StreamInfo> = withRateLimitRetry {
             authedClient().get("${TwitchConfig.API_BASE}/streams") {
-                header("Client-Id", TwitchConfig.CLIENT_ID)
+                header("Client-Id", clientId)
                 tokenProvider()?.let { header("Authorization", "Bearer $it") }
                 userLogins.forEach { parameter("user_login", it) }
                 userIds.forEach { parameter("user_id", it) }
@@ -115,7 +120,7 @@ class TwitchApiClient(
         do {
             val resp: HelixPagedEnvelope<StreamInfo> = withRateLimitRetry {
                 authedClient().get("${TwitchConfig.API_BASE}/streams/followed") {
-                    header("Client-Id", TwitchConfig.CLIENT_ID)
+                    header("Client-Id", clientId)
                     tokenProvider()?.let { header("Authorization", "Bearer $it") }
                     parameter("user_id", userId)
                     parameter("first", "100")
@@ -135,7 +140,7 @@ class TwitchApiClient(
     suspend fun getUsers(logins: List<String> = emptyList(), ids: List<String> = emptyList()): List<ChannelInfo> {
         val resp: HelixEnvelope<ChannelInfo> = withRateLimitRetry {
             authedClient().get("${TwitchConfig.API_BASE}/users") {
-                header("Client-Id", TwitchConfig.CLIENT_ID)
+                header("Client-Id", clientId)
                 tokenProvider()?.let { header("Authorization", "Bearer $it") }
                 logins.forEach { parameter("login", it) }
                 ids.forEach { parameter("id", it) }
@@ -160,7 +165,7 @@ class TwitchApiClient(
             runCatching {
                 val resp: HelixEnvelope<TwitchEmoteDto> = withRateLimitRetry {
                     authedClient().get("${TwitchConfig.API_BASE}/chat/emotes/global") {
-                        header("Client-Id", TwitchConfig.CLIENT_ID)
+                        header("Client-Id", clientId)
                         tokenProvider()?.let { header("Authorization", "Bearer $it") }
                     }.body()
                 }
@@ -187,7 +192,7 @@ class TwitchApiClient(
     private suspend fun helixChannelTwitchEmotes(broadcasterId: String): List<ChannelEmote> = runCatching {
         val resp: HelixEnvelope<TwitchEmoteDto> = withRateLimitRetry {
             authedClient().get("${TwitchConfig.API_BASE}/chat/emotes") {
-                header("Client-Id", TwitchConfig.CLIENT_ID)
+                header("Client-Id", clientId)
                 tokenProvider()?.let { header("Authorization", "Bearer $it") }
                 parameter("broadcaster_id", broadcasterId)
             }.body()
@@ -238,7 +243,7 @@ class TwitchApiClient(
         do {
             val resp: HelixPagedEnvelope<FollowedChannel> = withRateLimitRetry {
                 authedClient().get("${TwitchConfig.API_BASE}/channels/followed") {
-                    header("Client-Id", TwitchConfig.CLIENT_ID)
+                    header("Client-Id", clientId)
                     tokenProvider()?.let { header("Authorization", "Bearer $it") }
                     parameter("user_id", userId)
                     parameter("first", "100")
@@ -280,7 +285,7 @@ class TwitchApiClient(
     suspend fun getTopGamesPage(first: Int = 100, after: String? = null): GamesPage {
         val resp: HelixPagedEnvelope<GameInfo> = withRateLimitRetry {
             authedClient().get("${TwitchConfig.API_BASE}/games/top") {
-                header("Client-Id", TwitchConfig.CLIENT_ID)
+                header("Client-Id", clientId)
                 tokenProvider()?.let { header("Authorization", "Bearer $it") }
                 parameter("first", first.coerceIn(1, 100).toString())
                 if (after != null) parameter("after", after)
@@ -331,7 +336,7 @@ class TwitchApiClient(
         }
         val resp: HelixPagedEnvelope<HelixVideo> = withRateLimitRetry {
             authedClient().get("${TwitchConfig.API_BASE}/videos") {
-                header("Client-Id", TwitchConfig.CLIENT_ID)
+                header("Client-Id", clientId)
                 tokenProvider()?.let { header("Authorization", "Bearer $it") }
                 parameter("user_id", userId)
                 parameter("type", typeParam)
@@ -346,7 +351,7 @@ class TwitchApiClient(
     suspend fun getVideoById(videoId: String): VideoInfo? {
         val resp: HelixPagedEnvelope<HelixVideo> = withRateLimitRetry {
             authedClient().get("${TwitchConfig.API_BASE}/videos") {
-                header("Client-Id", TwitchConfig.CLIENT_ID)
+                header("Client-Id", clientId)
                 tokenProvider()?.let { header("Authorization", "Bearer $it") }
                 parameter("id", videoId)
             }.body()
@@ -398,7 +403,7 @@ class TwitchApiClient(
         do {
             val resp: HelixPagedEnvelope<TwitchEmoteDto> = withRateLimitRetry {
                 authedClient().get("${TwitchConfig.API_BASE}/chat/emotes/user") {
-                    header("Client-Id", TwitchConfig.CLIENT_ID)
+                    header("Client-Id", clientId)
                     tokenProvider()?.let { header("Authorization", "Bearer $it") }
                     parameter("user_id", userId)
                     if (broadcasterId != null) parameter("broadcaster_id", broadcasterId)
@@ -422,7 +427,7 @@ class TwitchApiClient(
             runCatching {
                 val resp: HelixEnvelope<TwitchEmoteDto> = withRateLimitRetry {
                     authedClient().get("${TwitchConfig.API_BASE}/chat/emotes/set") {
-                        header("Client-Id", TwitchConfig.CLIENT_ID)
+                        header("Client-Id", clientId)
                         tokenProvider()?.let { header("Authorization", "Bearer $it") }
                         chunk.forEach { parameter("emote_set_id", it) }
                     }.body()
@@ -512,7 +517,7 @@ class TwitchApiClient(
     ) {
         authedClient().request("${TwitchConfig.API_BASE}$path") {
             this.method = method
-            header("Client-Id", TwitchConfig.CLIENT_ID)
+            header("Client-Id", clientId)
             tokenProvider()?.let { header("Authorization", "Bearer $it") }
             params.forEach { (k, v) -> parameter(k, v) }
             if (body != null) setBody(TextContent(body.toString(), ContentType.Application.Json))

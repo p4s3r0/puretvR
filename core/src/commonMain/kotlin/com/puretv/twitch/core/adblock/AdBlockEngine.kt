@@ -1,5 +1,7 @@
 package com.puretv.twitch.core.adblock
 
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import com.puretv.twitch.core.model.AdBlockStrategyResult
 import com.puretv.twitch.core.model.CleanStreamResult
 import com.puretv.twitch.core.model.FilteredPlaylist
@@ -12,6 +14,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.util.encodeBase64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,7 +23,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
-import kotlin.jvm.Synchronized
+import kotlin.concurrent.Volatile
 
 /**
  * SECTION 04 [CRITICAL — MOST IMPORTANT FEATURE]
@@ -358,25 +361,26 @@ enum class AdBlockStatus {
  * (and notify the user), then promote it back once the proxy recovers.
  */
 class ProxyHealthTracker(private val unhealthyThreshold: Int = 3) {
+    private val lock = SynchronizedObject()
     private var consecutiveFailures = 0
     private var consecutiveSuccesses = 0
 
     // Several channels can resolve at once in multi-stream, on different threads.
-    @Synchronized
     fun recordSuccess() {
-        consecutiveSuccesses++
-        consecutiveFailures = 0
+        synchronized(lock) {
+            consecutiveSuccesses++
+            consecutiveFailures = 0
+        }
     }
 
-    @Synchronized
     fun recordFailure() {
-        consecutiveFailures++
-        consecutiveSuccesses = 0
+        synchronized(lock) {
+            consecutiveFailures++
+            consecutiveSuccesses = 0
+        }
     }
 
-    @Synchronized
-    fun isHealthy(): Boolean = consecutiveFailures < unhealthyThreshold
+    fun isHealthy(): Boolean = synchronized(lock) { consecutiveFailures < unhealthyThreshold }
 
-    @Synchronized
-    fun shouldNotifyDegradation(): Boolean = consecutiveFailures == unhealthyThreshold
+    fun shouldNotifyDegradation(): Boolean = synchronized(lock) { consecutiveFailures == unhealthyThreshold }
 }
