@@ -1,69 +1,36 @@
-<div align="center">
+# PureTV Restyled
 
-<img src="docs/images/banner.png" alt="PureTV" width="720">
+This is a fork of [PureTV by dhawal-ss](https://github.com/dhawal-ss/puretv) with a redesigned desktop interface. It adds a compact stream grid, a darker palette, a light/dark switch, smaller player and chat controls, and subtle rounded corners.
 
-**Live streams without the ads. On Windows, Mac, Linux, Android, and your TV.**
+## Desktop redesign
 
-<br>
+### Home in dark mode
 
-[![Windows](https://img.shields.io/badge/Windows-Download-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/dhawal-ss/puretv/releases/latest)
-[![macOS](https://img.shields.io/badge/macOS-Download-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/dhawal-ss/puretv/releases/latest)
-[![Linux](https://img.shields.io/badge/Linux-Download-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/dhawal-ss/puretv/releases/latest)
-[![Android](https://img.shields.io/badge/Android-Download-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/dhawal-ss/puretv/releases/download/android-latest/PureTV-for-Twitch-Android.apk)
-[![Android TV](https://img.shields.io/badge/Android_TV_&_Fire_TV-Download-6441A5?style=for-the-badge&logo=androidtv&logoColor=white)](https://github.com/dhawal-ss/puretv/releases/download/tv-latest/PureTV-FireTV-AndroidTV.apk)
+![PureTV Restyled home screen in dark mode, with a live-channel grid and compact sidebar](docs/images/restyled-home-dark.jpg)
 
-<sub>Free, no ads, no tracking. If PureTV saves you from a few ad breaks, you can tip the developer.</sub><br>
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/H2N72BO3IY)
+### Home in light mode
 
-<br>
+![PureTV Restyled home screen in light mode, with the same compact layout](docs/images/restyled-home-light.jpg)
 
-<img src="docs/images/champions-player.png" alt="PureTV playing the Pokemon World Championships with ads blocked and chat open" width="900">
+### Stream and chat
 
-</div>
-
-<br>
+![PureTV Restyled stream view with compact playback controls and chat alongside the video](docs/images/restyled-player.jpg)
 
 ## What you get
 
 |  | |
 |---|---|
 | **No ads** | Mid-rolls are stripped from the stream on your device. A small pill on the player tells you it is working. |
-| **Five themes** | Violet Dusk, Ember, Teal Deep, Pure Black and Midnight Forest. Each one re-tones the whole app, not just an accent. |
+| **Desktop appearance** | Switch between dark and light from the header. Adjust corner rounding in **Profile → Settings → Appearance**. |
 | **Your follows, front and centre** | Live channels first, offline below, on every platform. |
 | **Chat beside the stream** | With emotes, on desktop, phone and TV. |
 | **NVIDIA RTX Video on Windows** | With an RTX card, Super Resolution sharpens streams shown bigger than they were sent, and RTX HDR turns them into HDR on a display with Windows HDR on. Both are switches in Settings and the player menu. |
-| **Keeps you up to date** | It checks for new versions on launch. On Windows, phone and TV it installs in one tap; on Mac and Linux it takes you to the download. |
+| **Upstream release checks** | The inherited updater checks for PureTV releases on launch. |
 | **Nothing phones home** | Sign-in goes straight to Twitch. Your session stays encrypted on your device. |
 
-<br>
+## Upstream downloads
 
-<div align="center">
-
-<img src="docs/images/browse.png" alt="Browsing categories" width="440">
-&nbsp;
-<img src="docs/images/settings.png" alt="Settings, with the five colour themes and the expressiveness dial" width="440">
-
-<sub>Browse every category, and make it look how you want</sub>
-
-<br><br>
-
-<img src="docs/images/live-now.png" alt="The Live now grid" width="440">
-&nbsp;
-<img src="docs/images/channel.png" alt="A channel page with past broadcasts and stats" width="440">
-
-<sub>Everything live right now, and a channel's past broadcasts</sub>
-
-<br><br>
-
-<img src="docs/images/pokemongo-player.png" alt="A stream playing with chat beside it" width="900">
-
-<sub>Chat sits beside the stream, emotes and all</sub>
-
-</div>
-
-<br>
-
-## Get it
+These links go to releases from the original PureTV project. See [Build it yourself](#build-it-yourself) to run this fork from source.
 
 <details>
 <summary><b>Windows</b></summary>
