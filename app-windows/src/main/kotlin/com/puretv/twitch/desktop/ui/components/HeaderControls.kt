@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
@@ -37,17 +36,18 @@ import com.puretv.twitch.desktop.ui.theme.PureTvTheme
 @Composable
 internal fun AppearanceSwitch(dark: Boolean, onDarkChange: (Boolean) -> Unit) {
     val c = PureTvTheme.colors
+    val shapes = PureTvTheme.shapes
     val thumb by animateDpAsState(if (dark) 29.dp else 3.dp, PureTvMotion.move(), label = "appearanceThumb")
     Box(
         modifier = Modifier.size(58.dp, 32.dp)
-            .background(c.surface, CircleShape)
-            .border(1.dp, c.outlineVariant, CircleShape)
+            .background(c.surface, shapes.mdShape)
+            .border(1.dp, c.outlineVariant, shapes.mdShape)
             .semantics { contentDescription = "Dark mode" }
             .toggleable(value = dark, role = Role.Switch, onValueChange = onDarkChange)
             .handCursor(),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(Modifier.offset(x = thumb).size(26.dp).background(Color(0xFF7331CA), CircleShape))
+        Box(Modifier.offset(x = thumb).size(26.dp).background(Color(0xFF7331CA), shapes.smShape))
         Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.LightMode, null, tint = if (dark) c.onSurfaceVariant else Color.White, modifier = Modifier.size(14.dp))
             Icon(Icons.Outlined.DarkMode, null, tint = if (dark) Color.White else c.onSurfaceVariant, modifier = Modifier.size(14.dp))

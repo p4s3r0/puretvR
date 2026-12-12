@@ -724,15 +724,12 @@ private fun StreamScreen(
                 // Nesting it here (rather than as a sibling of top/controls bars)
                 // avoids a phantom extra gap around its zero-height collapsed state.
                 Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    // Player surface: never unmounted (see VlcPlayerView docs). The
-                    // heavyweight AWT Canvas paints above Compose and ignores any
-                    // clip Compose applies, so this box stays square-cornered: a
-                    // rounded clip here would be cosmetic on the Compose layer only
-                    // and invisible once real video frames cover it.
+                    // Callback video shares Compose clipping. A native Canvas stays edge to edge.
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
+                            .then(if (inlineOverlay && !immersive) Modifier.clip(RoundedCornerShape(panelRadius)) else Modifier)
                             .background(Color.Black)
                             .anchoredBy(videoAnchor),
                         contentAlignment = Alignment.Center,

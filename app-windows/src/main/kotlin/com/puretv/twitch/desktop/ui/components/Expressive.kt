@@ -585,7 +585,7 @@ fun LivePill(
     Row(
         modifier
             .height(height)
-            .clip(PureTvTheme.shapes.pillShape)
+            .clip(PureTvTheme.shapes.xsShape)
             .background(c.live)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -616,7 +616,7 @@ fun ShieldPill(
     Row(
         modifier
             .height(height)
-            .clip(PureTvTheme.shapes.pillShape)
+            .clip(PureTvTheme.shapes.xsShape)
             .background(c.tertiaryContainer)
             .padding(horizontal = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -639,7 +639,7 @@ fun CountBadge(text: String, modifier: Modifier = Modifier) {
         style = PureTvType.dataSmall,
         color = c.onErrorContainer,
         modifier = modifier
-            .clip(PureTvTheme.shapes.pillShape)
+            .clip(PureTvTheme.shapes.xsShape)
             .background(c.errorContainer)
             .padding(horizontal = 8.dp, vertical = 2.dp),
     )

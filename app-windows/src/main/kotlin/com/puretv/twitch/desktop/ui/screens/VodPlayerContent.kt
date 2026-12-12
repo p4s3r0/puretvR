@@ -368,11 +368,12 @@ private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: Windo
                     topBar(false)
                 }
 
-                // The AWT Canvas is a heavyweight surface: it paints above every Compose
-                // layer and ignores clipping, so this slot stays an unrounded rectangle:
-                // no card radius here, unlike its siblings above and below.
+                // Callback video shares Compose clipping. A native Canvas stays edge to edge.
                 Box(
-                    modifier = Modifier.fillMaxWidth().weight(1f).background(Color.Black).anchoredBy(videoAnchor),
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                        .then(if (inlineOverlay && mode == PlayerMode.DEFAULT) Modifier.clip(PureTvTheme.shapes.mdShape) else Modifier)
+                        .background(Color.Black)
+                        .anchoredBy(videoAnchor),
                     contentAlignment = Alignment.Center,
                 ) {
                     when {

@@ -279,8 +279,8 @@ fun AdBlockPill(status: AdBlockStatus, modifier: Modifier = Modifier, height: Dp
         Row(
             modifier
                 .height(height)
-                .clip(PureTvTheme.shapes.pillShape)
-                .border(1.dp, c.outlineVariant, PureTvTheme.shapes.pillShape)
+                .clip(PureTvTheme.shapes.xsShape)
+                .border(1.dp, c.outlineVariant, PureTvTheme.shapes.xsShape)
                 .padding(horizontal = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),

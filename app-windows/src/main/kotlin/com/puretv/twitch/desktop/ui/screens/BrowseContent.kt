@@ -182,8 +182,8 @@ internal fun GameTile(
         ).expressiveClickable(
             interaction = interaction,
             onClick = onClick,
-            restRadius = 0.dp,
-            hoverRadius = 0.dp,
+            restRadius = PureTvTheme.shapes.sm,
+            hoverRadius = PureTvTheme.shapes.sm,
             lift = 6.dp,
             pressScale = PureTvMotion.CardPressScale,
         ),

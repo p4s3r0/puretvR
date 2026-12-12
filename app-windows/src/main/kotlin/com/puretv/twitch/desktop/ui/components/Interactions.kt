@@ -71,10 +71,11 @@ fun Modifier.handCursor(): Modifier = pointerHoverIcon(PointerIcon.Hand)
 fun Modifier.focusRing(
     focused: Boolean,
     color: Color? = null,
-    cornerRadius: Dp = 10.dp,
+    cornerRadius: Dp? = null,
     width: Dp = 2.dp,
 ): Modifier = composed {
     val ringColor = color ?: PureTvTheme.colors.primary
+    val radius = ((cornerRadius ?: PureTvTheme.shapes.sm) + 2.dp).coerceIn(3.dp, 8.dp)
     val alpha by animateFloatAsState(if (focused) 1f else 0f, PureTvMotion.effectsFast(), label = "focusRing")
     drawWithContent {
         drawContent()
@@ -85,7 +86,7 @@ fun Modifier.focusRing(
                 color = ringColor.copy(alpha = alpha),
                 topLeft = Offset(inset + stroke / 2, inset + stroke / 2),
                 size = Size(size.width - 2 * inset - stroke, size.height - 2 * inset - stroke),
-                cornerRadius = CornerRadius(cornerRadius.toPx()),
+                cornerRadius = CornerRadius(radius.toPx()),
                 style = Stroke(width = stroke),
             )
         }

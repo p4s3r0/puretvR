@@ -148,7 +148,7 @@ private val themeColors = mapOf(
 
 /** Corner presets. The stored keys are shared with older desktop builds. */
 enum class ShapeIntensity(val key: String, val displayName: String) {
-    CALM("calm", "Square"),
+    CALM("calm", "Subtle"),
     EXPRESSIVE("expressive", "Compact"),
     MAXIMAL("maximal", "Soft");
 
@@ -159,7 +159,7 @@ enum class ShapeIntensity(val key: String, val displayName: String) {
 
 /** Shared desktop radii for cards, panes, buttons and hover states. */
 data class PureTvShapes(val sm: Dp, val md: Dp) {
-    val xs: Dp = sm / 2
+    val xs: Dp = 3.dp
     val thumb: Dp = sm
     val card: Dp = md
     val cardMorph: Dp = md
@@ -167,8 +167,9 @@ data class PureTvShapes(val sm: Dp, val md: Dp) {
     val heroMorph: Dp = md
     val pill: Dp = sm
     val pillMorph: Dp = sm
-    val pane: Dp = 0.dp
+    val pane: Dp = md
 
+    val xsShape get() = RoundedCornerShape(xs)
     val cardShape get() = RoundedCornerShape(card)
     val heroShape get() = RoundedCornerShape(hero)
     val paneShape get() = RoundedCornerShape(pane)
@@ -179,9 +180,9 @@ data class PureTvShapes(val sm: Dp, val md: Dp) {
 }
 
 val shapeScale: Map<ShapeIntensity, PureTvShapes> = mapOf(
-    ShapeIntensity.CALM to PureTvShapes(sm = 0.dp, md = 0.dp),
+    ShapeIntensity.CALM to PureTvShapes(sm = 3.dp, md = 5.dp),
     ShapeIntensity.EXPRESSIVE to PureTvShapes(sm = 6.dp, md = 7.dp),
-    ShapeIntensity.MAXIMAL to PureTvShapes(sm = 8.dp, md = 10.dp),
+    ShapeIntensity.MAXIMAL to PureTvShapes(sm = 7.dp, md = 8.dp),
 )
 
 // ── Typography ─────────────────────────────────────────────────────────────────
@@ -306,7 +307,7 @@ fun PureTvDesktopTheme(
             colorScheme = colorScheme,
             typography = PureTvDesktopTypography,
             shapes = Shapes(
-                extraSmall = RoundedCornerShape(shapes.xs),
+                extraSmall = shapes.xsShape,
                 small = shapes.smShape,
                 medium = shapes.mdShape,
                 large = shapes.cardShape,

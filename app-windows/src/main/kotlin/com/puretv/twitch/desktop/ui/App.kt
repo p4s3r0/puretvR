@@ -547,6 +547,7 @@ fun App(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .then(if (shell.isImmersive) Modifier else Modifier.clip(PureTvTheme.shapes.paneShape))
                                 .background(c.surface),
                         ) {
                             // The three player screens host the native video surface and swap
