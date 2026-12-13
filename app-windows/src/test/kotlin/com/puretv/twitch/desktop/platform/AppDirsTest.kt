@@ -24,6 +24,15 @@ class AppDirsTest {
     }
 
     @Test
+    fun `windows preview uses the portable app profile`() {
+        val e = env("APPDATA" to "C:/R", "LOCALAPPDATA" to "C:/L")
+        assertEquals(
+            "C:/L/PureTV Restyled Preview/PureTwitch",
+            AppDirs.dataDir(HostOs.WINDOWS, e, "C:/h", windowsPreview = true).unix(),
+        )
+    }
+
+    @Test
     fun `windows without LOCALAPPDATA caches under APPDATA as before`() {
         val e = env("APPDATA" to "C:/R")
         assertEquals("C:/R/PureTwitch/cache", AppDirs.cacheDir(HostOs.WINDOWS, e, "C:/h").unix())

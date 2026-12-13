@@ -10,6 +10,8 @@ import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,7 +54,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
@@ -81,7 +84,6 @@ import com.puretv.twitch.desktop.ui.emotes.LocalEmoteAnimation
 import com.puretv.twitch.desktop.ui.emotes.LocalEmoteFrameCache
 import com.puretv.twitch.desktop.ui.emotes.LocalEmoteClock
 import com.puretv.twitch.desktop.ui.emotes.rememberEmoteClock
-import com.puretv.twitch.desktop.platform.WindowsNative
 import com.puretv.twitch.desktop.platform.openInBrowser
 import com.puretv.twitch.desktop.platform.SystemAnimations
 import com.puretv.twitch.desktop.update.UpdateManager
@@ -694,108 +696,18 @@ private fun CustomTitleBar(
             .fillMaxWidth()
             .height(54.dp)
             .background(c.surfaceLow)
+            .titleBarDrag(awtWindow, shell)
             .drawBehind {
                 val line = 1.dp.toPx()
                 drawLine(c.outlineVariant, Offset(0f, size.height - line / 2), Offset(size.width, size.height - line / 2), strokeWidth = line)
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Drag zone, filling available width to the left of the window buttons.
-        // A press alone does NOTHING heavy: the native OS move loop
-        // (WindowsNative.startWindowDrag) BLOCKS the EDT until mouse-release, so
-        // entering it on every button-down, even a plain click, froze the UI for
-        // the whole press. Instead we wait for real drag INTENT (the pointer moving
-        // past a small threshold while held); only then do we hand the gesture to
-        // Windows, which gives us Aero Snap / Snap Layouts for free. A double-click
-        // toggles maximize, matching native title-bar behavior. If the native call
-        // is unavailable we fall back to manual repositioning so the bar is never
-        // "stuck".
         Row(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .padding(start = 16.dp + WindowChrome.leadingInset())
-                .pointerInput(awtWindow) {
-                    // Linux: the window manager's title bar moves and maximizes the window.
-                    if (!WindowChrome.headerMovesWindow()) return@pointerInput
-                    var lastDownTime = 0L
-                    var manualDrag = false
-                    // armed: pressed on the caption and eligible to start a drag (not a
-                    // double-click, not maximized) but no drag intent yet.
-                    // handedOff: this press already started a drag (native or manual),
-                    // so further Moves don't re-trigger the handoff.
-                    var armed = false
-                    var handedOff = false
-                    var winX0 = 0; var winY0 = 0
-                    var ptrX0 = 0; var ptrY0 = 0
-                    awaitPointerEventScope {
-                        while (true) {
-                            val ev = awaitPointerEvent()
-                            val change = ev.changes.firstOrNull()
-                            when (ev.type) {
-                                PointerEventType.Press -> {
-                                    val t = change?.uptimeMillis ?: 0L
-                                    armed = false; manualDrag = false; handedOff = false
-                                    if (t - lastDownTime in 1..400) {
-                                        // Double-click on the caption → maximize/restore.
-                                        shell.toggleMaximize()
-                                        lastDownTime = 0L
-                                    } else if (shell.isMaximized) {
-                                        // Maximized = locked. Ignore drags so the filled window
-                                        // can't be nudged or accidentally un-maximized mid-drag.
-                                        // Restore it first via the maximize button (or a
-                                        // double-click), and then it's draggable again: a
-                                        // calmer, more predictable feel than Windows' default.
-                                        lastDownTime = t
-                                    } else {
-                                        lastDownTime = t
-                                        // Record the press anchor (screen coords) and arm, but do
-                                        // NOT enter the blocking OS move loop yet. We only commit to
-                                        // a drag once the pointer actually moves (see Move below), so
-                                        // a plain click never stalls the EDT.
-                                        val press = MouseInfo.getPointerInfo().location
-                                        ptrX0 = press.x; ptrY0 = press.y
-                                        armed = true
-                                    }
-                                }
-                                PointerEventType.Move -> if (change?.pressed == true && (armed || manualDrag)) {
-                                    // Only hit MouseInfo (a native round-trip) while a press is
-                                    // actually in progress, never on a plain hover-move.
-                                    val p = MouseInfo.getPointerInfo().location
-                                    if (armed && !handedOff &&
-                                        kotlin.math.abs(p.x - ptrX0) + kotlin.math.abs(p.y - ptrY0) > DRAG_THRESHOLD
-                                    ) {
-                                        // Drag intent confirmed, so hand the gesture to the OS now.
-                                        // startWindowDrag BLOCKS in the OS move loop until release
-                                        // *if* it takes over; if it returns almost immediately it
-                                        // didn't engage, so we drive a manual drag instead (the bar
-                                        // is never left unresponsive).
-                                        handedOff = true
-                                        val startNs = System.nanoTime()
-                                        val native = WindowsNative.startWindowDrag(awtWindow)
-                                        val blockedMs = (System.nanoTime() - startNs) / 1_000_000
-                                        if (!native || blockedMs < 60) {
-                                            winX0 = awtWindow.location.x; winY0 = awtWindow.location.y
-                                            manualDrag = true
-                                        } else {
-                                            // Native move loop just ended (mouse released). The OS
-                                            // snap engine doesn't engage for a synthesized HTCAPTION
-                                            // drag, so snap it ourselves if it was dragged to an edge.
-                                            armed = false
-                                            snapOnDrop(shell, ptrX0, ptrY0)
-                                        }
-                                    } else if (manualDrag && change?.pressed == true) {
-                                        awtWindow.setLocation(winX0 + p.x - ptrX0, winY0 + p.y - ptrY0)
-                                    }
-                                }
-                                PointerEventType.Release -> {
-                                    if (manualDrag) snapOnDrop(shell, ptrX0, ptrY0)
-                                    armed = false; manualDrag = false; handedOff = false
-                                }
-                            }
-                        }
-                    }
-                },
+                .padding(start = 16.dp + WindowChrome.leadingInset()),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Image(remember { createAppIcon() }, contentDescription = null, modifier = Modifier.size(29.dp))
@@ -842,28 +754,60 @@ private fun CustomTitleBar(
     }
 }
 
-/**
- * Manhattan distance in screen px the pointer must travel while pressed before a
- * title-bar press is treated as a drag (and the blocking OS move loop is entered).
- * Small enough to feel immediate, large enough that a plain click never qualifies.
- */
+/** Moves the window from an unhandled press on the header using screen coordinates. */
+private fun Modifier.titleBarDrag(window: AwtWindow, shell: AppShellController): Modifier =
+    pointerInput(window, shell) {
+        if (!WindowChrome.headerMovesWindow()) return@pointerInput
+        var lastClickAt = 0L
+        awaitEachGesture {
+            val down = awaitFirstDown(pass = PointerEventPass.Final)
+            if (!currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+
+            val press = MouseInfo.getPointerInfo().location
+            val offsetX = press.x - window.x
+            val offsetY = press.y - window.y
+            val wasMaximized = shell.isMaximized
+            val widthAtPress = window.width
+            var dragging = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Final)
+                val pointer = event.changes.first { it.id == down.id }
+                if (pointer.isConsumed) break
+                val cursor = MouseInfo.getPointerInfo().location
+                val distance = kotlin.math.abs(cursor.x - press.x) + kotlin.math.abs(cursor.y - press.y)
+                if (!pointer.pressed || !event.buttons.isPrimaryPressed) {
+                    if (dragging) {
+                        if (distance > 24) shell.snapForDrop(cursor)
+                    } else if (distance <= DRAG_THRESHOLD) {
+                        val elapsed = pointer.uptimeMillis - lastClickAt
+                        if (lastClickAt != 0L && elapsed in 1..400) {
+                            shell.toggleMaximize()
+                            lastClickAt = 0L
+                        } else {
+                            lastClickAt = pointer.uptimeMillis
+                        }
+                    }
+                    break
+                }
+                if (!dragging && distance <= DRAG_THRESHOLD) continue
+                if (!dragging && wasMaximized) shell.restoreForTitleBarDrag()
+                dragging = true
+                lastClickAt = 0L
+                val anchorX = if (wasMaximized) {
+                    (offsetX.toDouble() / widthAtPress * window.width).toInt()
+                } else {
+                    offsetX
+                }
+                window.setLocation(cursor.x - anchorX, cursor.y - offsetY)
+                pointer.consume()
+            }
+        }
+    }
+
 private const val DRAG_THRESHOLD = 4
 
 /** How long a message in the title bar (why a window did not open) stays. */
 private const val NOTICE_MS = 5_000L
-
-/**
- * Snaps the window when a title-bar drag is released at a screen edge. Requires
- * real movement from the [pressX]/[pressY] button-down point (screen coords) so a
- * plain click, even on a window already sitting at the top of the screen, never
- * triggers a snap.
- */
-private fun snapOnDrop(shell: AppShellController, pressX: Int, pressY: Int) {
-    val rel = MouseInfo.getPointerInfo().location
-    if (kotlin.math.abs(rel.x - pressX) + kotlin.math.abs(rel.y - pressY) > 24) {
-        shell.snapForDrop(rel)
-    }
-}
 
 /**
  * Window control. Round at rest like every other icon affordance; close morphs

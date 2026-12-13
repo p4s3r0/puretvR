@@ -13,11 +13,15 @@ plugins {
 // Drives both the MSI `packageVersion` AND the generated AppBuildConfig the
 // in-app updater compares against GitHub Releases — so the two can never drift.
 val appVersion = "1.19.0"
+val windowsPreview = providers.gradleProperty("windowsPreview").map(String::toBoolean).getOrElse(false)
 
 val generateAppBuildConfig by tasks.registering {
     val outDir = layout.buildDirectory.dir("generated/buildconfig/kotlin")
     outputs.dir(outDir)
     val versionValue = appVersion
+    val isWindowsPreview = windowsPreview
+    inputs.property("appVersion", versionValue)
+    inputs.property("windowsPreview", isWindowsPreview)
     doLast {
         val pkgDir = outDir.get().dir("com/puretv/twitch/desktop").asFile
         pkgDir.mkdirs()
@@ -28,8 +32,9 @@ val generateAppBuildConfig by tasks.registering {
             |/** Generated from build.gradle.kts `appVersion` — do not edit by hand. */
             |object AppBuildConfig {
             |    const val VERSION = "$versionValue"
-            |    const val GITHUB_OWNER = "dhawal-ss"
-            |    const val GITHUB_REPO = "puretv"
+            |    const val WINDOWS_PREVIEW = $isWindowsPreview
+            |    const val GITHUB_OWNER = "${if (isWindowsPreview) "p4s3r0" else "dhawal-ss"}"
+            |    const val GITHUB_REPO = "${if (isWindowsPreview) "puretvR" else "puretv"}"
             |}
             |
             """.trimMargin(),
@@ -262,22 +267,27 @@ compose.desktop {
             // release.yml). The macOS .dmg is made by release.yml too, after an ad-hoc
             // signature, since there is no Developer ID to let jpackage sign it.
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Dmg, TargetFormat.Deb)
-            packageName = "PureTV for Twitch"
+            packageName = if (windowsPreview) "PureTVR" else "PureTV for Twitch"
             packageVersion = appVersion
             description = "Ad-free Twitch viewing on the desktop."
             copyright = "© 2026 PureTV for Twitch. Unaffiliated with Twitch Interactive, Inc."
-            vendor = "PureTV for Twitch"
+            vendor = if (windowsPreview) "PureTVR" else "PureTV for Twitch"
 
             windows {
                 // Multi-resolution icon built from scripts/icon/desktop-live.svg.
                 iconFile.set(project.file("src/main/resources/icon.ico"))
-                menuGroup = "PureTV for Twitch"
+                if (windowsPreview) menu = true
+                menuGroup = if (windowsPreview) "PureTVR" else "PureTV for Twitch"
                 // PRODUCTION UPGRADE GUID — DO NOT CHANGE.
                 // Windows Installer uses this to identify "the same product family"
                 // across versions. Changing it post-release makes the next installer
                 // install side-by-side with the old version instead of upgrading it,
                 // leaving the old build stuck in Add/Remove Programs.
-                upgradeUuid = "a75efb70-c7e9-424a-99b8-b6d9a98a0799"
+                upgradeUuid = if (windowsPreview) {
+                    "e5bda9a1-e417-4b1f-8410-416cd7d209a2"
+                } else {
+                    "a75efb70-c7e9-424a-99b8-b6d9a98a0799"
+                }
                 dirChooser = true
                 perUserInstall = true
                 shortcut = true

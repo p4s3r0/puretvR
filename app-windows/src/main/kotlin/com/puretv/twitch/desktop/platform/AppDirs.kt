@@ -1,5 +1,6 @@
 package com.puretv.twitch.desktop.platform
 
+import com.puretv.twitch.desktop.AppBuildConfig
 import java.io.File
 
 /** The desktop OS PureTV is running on. */
@@ -35,7 +36,9 @@ object AppDirs {
     private const val NAME = "PureTwitch"
 
     /** Settings, the encrypted sign-in, history and logs. */
-    val data: File by lazy { dataDir(HostOs.current, System::getenv, System.getProperty("user.home")) }
+    val data: File by lazy {
+        dataDir(HostOs.current, System::getenv, System.getProperty("user.home"), AppBuildConfig.WINDOWS_PREVIEW)
+    }
 
     /** Files that can be deleted at any time and are fetched again. */
     val cache: File by lazy { cacheDir(HostOs.current, System::getenv, System.getProperty("user.home")) }
@@ -62,8 +65,21 @@ object AppDirs {
         }
     }
 
-    internal fun dataDir(os: HostOs, env: (String) -> String?, home: String): File = when (os) {
-        HostOs.WINDOWS -> File(env("APPDATA") ?: home, NAME)
+    internal fun dataDir(
+        os: HostOs,
+        env: (String) -> String?,
+        home: String,
+        windowsPreview: Boolean = false,
+    ): File = when (os) {
+        HostOs.WINDOWS -> {
+            val root = if (windowsPreview) {
+                // Use the same profile directory as Launch PureTV.cmd.
+                File(env("LOCALAPPDATA") ?: home, "PureTV Restyled Preview")
+            } else {
+                File(env("APPDATA") ?: home)
+            }
+            File(root, NAME)
+        }
         HostOs.MACOS -> File(home, "Library/Application Support/$NAME")
         HostOs.LINUX -> File(xdg(env("XDG_CONFIG_HOME")) ?: File(home, ".config"), NAME)
     }

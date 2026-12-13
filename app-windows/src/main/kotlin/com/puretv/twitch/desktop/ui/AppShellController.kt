@@ -212,10 +212,15 @@ class AppShellController(
 
     val isMaximized: Boolean get() = windowState.placement == WindowPlacement.Maximized
 
+    fun restoreForTitleBarDrag() {
+        (window as? Frame)?.extendedState = Frame.NORMAL
+        windowState.placement = WindowPlacement.Floating
+    }
+
     /**
      * DIY Aero Snap, invoked when a title-bar drag is released near a screen edge.
-     * Windows' own snap engine never engages for our synthesized (HTCAPTION) move
-     * loop, so we replicate the essentials ourselves:
+     * Moving the borderless frame directly does not invoke Aero Snap, so this
+     * applies the work-area bounds after the drop:
      *   - top edge    → maximize (fill the work area, taskbar visible)
      *   - left edge   → left half
      *   - right edge  → right half
