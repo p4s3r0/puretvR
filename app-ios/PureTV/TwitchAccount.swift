@@ -83,7 +83,7 @@ final class TwitchAccount: ObservableObject {
            let token = try await viewer.renewSession(refreshToken: refreshToken) {
             guard session == previous else { return session }
             let renewed = try makeSession(token: token, userId: previous.userId, login: previous.login,
-                                          chatAccess: previous.canChat)
+                                          chatAccess: previous.canChat, previousRefreshToken: refreshToken)
             try persist(renewed)
             return renewed
         }
@@ -93,13 +93,14 @@ final class TwitchAccount: ObservableObject {
         return nil
     }
 
-    private func makeSession(token: TokenResponse, userId: String, login: String, chatAccess: Bool) throws -> Session {
+    private func makeSession(token: TokenResponse, userId: String, login: String, chatAccess: Bool,
+                             previousRefreshToken: String? = nil) throws -> Session {
         guard token.expiresInSeconds > 0, !token.accessToken.isEmpty else {
             throw AccountError.authorizationRejected
         }
         return Session(
             clientId: viewer.clientId, userId: userId, login: login, accessToken: token.accessToken,
-            refreshToken: token.refreshToken, expiresAt: Date().addingTimeInterval(Double(token.expiresInSeconds)),
+            refreshToken: token.refreshToken ?? previousRefreshToken, expiresAt: Date().addingTimeInterval(Double(token.expiresInSeconds)),
             validatedAt: Date.distantPast, chatAccess: chatAccess
         )
     }

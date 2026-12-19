@@ -33,7 +33,7 @@ data class IosChannel(
 
 class IosViewer(publicClientId: String?) {
     val clientId = publicClientId ?: TwitchConfig.CLIENT_ID
-    val canRefreshSession = publicClientId != null
+    val canRefreshSession = publicClientId != null || TwitchConfig.PUBLIC_CLIENT_ID != null
     val activationUrl = TwitchConfig.ACTIVATE_URL
     private val httpClient = buildKtorClient(Darwin.create())
     private val directory = TwitchGqlDirectoryClient(httpClient)

@@ -15,7 +15,8 @@ package com.puretv.twitch.core.api
  *      committed — see `core/build.gradle.kts`.
  */
 object TwitchConfig {
-    const val CLIENT_ID = "0d3t2yyq8nxwbspxvxms81jcgq46l0"
+    val PUBLIC_CLIENT_ID = TwitchSecrets.PUBLIC_CLIENT_ID.takeIf { it.isNotEmpty() }
+    val CLIENT_ID = PUBLIC_CLIENT_ID ?: "0d3t2yyq8nxwbspxvxms81jcgq46l0"
     const val PLACEHOLDER_CLIENT_ID = "YOUR_CLIENT_ID_HERE"
     /**
      * Required by Twitch's /oauth2/token endpoint. Injected at build time from

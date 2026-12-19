@@ -18,7 +18,15 @@ plugins {
 // carries the real secret.
 val placeholderClientSecret = "PASTE_YOUR_CLIENT_SECRET_HERE"
 val secretsFile: File = rootProject.layout.projectDirectory.file("secrets.properties").asFile
+val publicClientId = secretsFile.takeIf { it.exists() }?.let { file ->
+    Properties().apply { file.inputStream().use { load(it) } }
+        .getProperty("twitch.public.client.id")?.trim()?.also {
+            require(it.matches(Regex("[a-zA-Z0-9]+"))) { "Invalid twitch.public.client.id" }
+        }
+}
+
 fun resolveSecret(): String {
+    if (publicClientId != null) return placeholderClientSecret
     val fromEnv = System.getenv("TWITCH_CLIENT_SECRET")?.takeIf { it.isNotBlank() }
     val fromProps = secretsFile.takeIf { it.exists() }?.let { file ->
         Properties().apply { file.inputStream().use { load(it) } }
@@ -30,6 +38,7 @@ fun resolveSecret(): String {
 val generateTwitchSecrets by tasks.registering {
     val outDir = layout.buildDirectory.dir("generated/twitchsecrets/kotlin")
     outputs.dir(outDir)
+    inputs.property("publicClientId", publicClientId.orEmpty())
     // A digest, never the secret itself, so Gradle's task history holds nothing
     // sensitive. Without an input the task stayed up to date after the secret
     // changed (or first appeared), quietly keeping the placeholder in the build.
@@ -51,6 +60,7 @@ val generateTwitchSecrets by tasks.registering {
             |/** Generated — value injected from env TWITCH_CLIENT_SECRET or secrets.properties (both gitignored). */
             |internal object TwitchSecrets {
             |    const val CLIENT_SECRET = "$secret"
+            |    const val PUBLIC_CLIENT_ID = "${publicClientId.orEmpty()}"
             |}
             |
             """.trimMargin(),
@@ -59,7 +69,7 @@ val generateTwitchSecrets by tasks.registering {
 }
 
 
-// Release APKs must carry the real secret. Twitch refuses to refresh a sign-in
+// Release APKs using the confidential client must carry the real secret. Twitch refuses to refresh a sign-in
 // without it, so a build with the placeholder signs everyone out every ~4 hours
 // (issue #25 on desktop, then #47 on phone and TV: the 1.5.0 APKs were built on a
 // freshly wiped machine with no secrets.properties and nothing stopped them).
@@ -68,9 +78,9 @@ val generateTwitchSecrets by tasks.registering {
 val verifyReleaseClientSecret by tasks.registering {
     description = "Fails a release build that would ship the placeholder Twitch client secret."
     doLast {
-        if (resolveSecret() == placeholderClientSecret) {
+        if (publicClientId == null && resolveSecret() == placeholderClientSecret) {
             throw GradleException(
-                "Refusing to build a release without the Twitch client secret. Put " +
+                "Release builds need twitch.public.client.id in secrets.properties or " +
                     "twitch.client.secret=... in secrets.properties at the repo root (or set " +
                     "TWITCH_CLIENT_SECRET). Without it every user is signed out each time their " +
                     "~4h access token expires. See docs/DEVELOPING.md.",

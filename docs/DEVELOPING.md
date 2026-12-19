@@ -202,11 +202,14 @@ listener filters each media playlist with the shared ad cleaner and sends
 segment downloads directly to the CDN. An existing account needs to sign in
 again to grant chat access. VODs are still to be ported.
 
-For automatic Twitch session renewal on iOS, register a public client in the
-Twitch Developer Console and pass its client ID as
-`TWITCH_IOS_PUBLIC_CLIENT_ID=<client-id>` to `xcodebuild`. The default shared
-client can authorize a session but requires another sign-in when it expires.
-The iOS device-code flow never sends a client secret.
+For automatic session renewal across iOS, tvOS, Android, Android TV and Windows,
+register a **Public** application in the [Twitch Developer Console](https://dev.twitch.tv/console/apps).
+Add `twitch.public.client.id=<client-id>` to the repository's gitignored
+`secrets.properties`, rebuild, and sign in once on each device. This setting
+replaces the shared confidential client and excludes its secret from the build.
+For an Apple-only override, pass `TWITCH_IOS_PUBLIC_CLIENT_ID=<client-id>` to
+`xcodebuild`. Without either public ID, Apple builds require sign-in on expiry.
+
 To run on an iPhone or iPad, select your signing team for the app target in Xcode.
 
 ## Apple TV
