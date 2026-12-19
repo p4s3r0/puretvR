@@ -11,6 +11,13 @@ import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import com.puretv.twitch.core.playback.FlipOrigin
 import com.puretv.twitch.tv.ui.screens.TvVodScreen
+import com.puretv.twitch.tv.ui.screens.TvLinkScreen
+import com.puretv.twitch.tv.ui.screens.TvHistoryScreen
+import com.puretv.twitch.core.link.OpenTarget
+import com.puretv.twitch.core.vod.VodFormat
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import org.koin.compose.koinInject
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -52,10 +59,13 @@ object Routes {
     const val STREAM = "stream/{channelLogin}"
     const val CHANNEL = "channel/{channelLogin}"
     const val CATEGORY = "category/{gameId}?name={name}"
-    const val VOD = "vod/{vodId}?login={login}&title={title}&thumb={thumb}"
+    const val VOD = "vod/{vodId}?login={login}&title={title}&thumb={thumb}&at={at}"
+    const val CLIP = "clip/{slug}?login={login}&title={title}&thumb={thumb}"
+    const val LINK = "link?url={url}"
+    const val HISTORY = "history"
 
-    fun stream(channelLogin: String) = "stream/$channelLogin"
-    fun channel(channelLogin: String) = "channel/$channelLogin"
+    fun stream(channelLogin: String) = "stream/${Uri.encode(channelLogin)}"
+    fun channel(channelLogin: String) = "channel/${Uri.encode(channelLogin)}"
 
     /**
      * A category. [name] is optional: it titles the screen when nothing in the
@@ -68,12 +78,25 @@ object Routes {
     /** A past broadcast. Titles carry spaces, slashes and ampersands, so every value is encoded. */
     fun vod(launch: VodLaunch) =
         "vod/${Uri.encode(launch.vodId)}?login=${Uri.encode(launch.channelLogin)}" +
+            "&title=${Uri.encode(launch.title)}&thumb=${Uri.encode(launch.thumbnailUrl)}" +
+            (launch.startAtMs?.let { "&at=$it" } ?: "")
+
+    /** A clip, played by the VOD player in clip mode. The details only fill the screen until the clip loads. */
+    fun clip(launch: VodLaunch) =
+        "clip/${Uri.encode(launch.clipSlug.orEmpty())}?login=${Uri.encode(launch.channelLogin)}" +
             "&title=${Uri.encode(launch.title)}&thumb=${Uri.encode(launch.thumbnailUrl)}"
+
+    /** A twitch.tv or puretv:// link from another app, looked up by [TvLinkScreen]. */
+    fun link(url: String) = "link?url=${Uri.encode(url)}"
 }
 
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-fun PureTvTvNavHost(navController: NavHostController = rememberNavController()) {
+fun PureTvTvNavHost(
+    navController: NavHostController = rememberNavController(),
+    /** A route asked for from outside the app (a link), opened once and cleared. */
+    pendingOpen: MutableStateFlow<String?>? = null,
+) {
     val flipOrigin = koinInject<FlipOrigin>()
     val reduced = LocalReducedMotion.current
     // One short fade for every screen change. The library default on TV is a 700 ms
@@ -96,6 +119,7 @@ fun PureTvTvNavHost(navController: NavHostController = rememberNavController()) 
                     onOpenBrowse = { navController.navigate(Routes.BROWSE) },
                     onOpenSearch = { navController.navigate(Routes.SEARCH) },
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    onOpenHistory = { navController.navigate(Routes.HISTORY) },
                     onOpenLogin = { navController.navigate(Routes.LOGIN) },
                 )
             }
@@ -106,6 +130,7 @@ fun PureTvTvNavHost(navController: NavHostController = rememberNavController()) 
                     onOpenBrowse = { navController.navigate(Routes.BROWSE) },
                     onOpenSearch = { navController.navigate(Routes.SEARCH) },
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    onOpenHistory = { navController.navigate(Routes.HISTORY) },
                     onOpenLogin = { navController.navigate(Routes.LOGIN) },
                 )
             }
@@ -134,6 +159,12 @@ fun PureTvTvNavHost(navController: NavHostController = rememberNavController()) 
                 TvSearchScreen(
                     onOpenChannel = { navController.navigate(Routes.channel(it)) },
                     onOpenCategory = { id, name -> navController.navigate(Routes.category(id, name)) },
+                    onBack = navController::popBackStack,
+                )
+            }
+            composable(Routes.HISTORY) {
+                TvHistoryScreen(
+                    onOpen = { target -> target.route()?.let { navController.navigate(it) } },
                     onBack = navController::popBackStack,
                 )
             }
@@ -166,6 +197,7 @@ fun PureTvTvNavHost(navController: NavHostController = rememberNavController()) 
                         navController.navigate(Routes.stream(channelLogin))
                     },
                     onOpenVod = { navController.navigate(Routes.vod(it)) },
+                    onOpenClip = { navController.navigate(Routes.clip(VodLaunch.forClip(it))) },
                     onBack = navController::popBackStack,
                 )
             }
@@ -176,6 +208,7 @@ fun PureTvTvNavHost(navController: NavHostController = rememberNavController()) 
                     navArgument("login") { type = NavType.StringType; defaultValue = "" },
                     navArgument("title") { type = NavType.StringType; defaultValue = "" },
                     navArgument("thumb") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("at") { type = NavType.LongType; defaultValue = -1L },
                 ),
             ) { backStackEntry ->
                 val args = backStackEntry.arguments
@@ -184,9 +217,71 @@ fun PureTvTvNavHost(navController: NavHostController = rememberNavController()) 
                     channelLogin = args?.getString("login").orEmpty(),
                     title = args?.getString("title").orEmpty(),
                     thumbnailUrl = args?.getString("thumb").orEmpty(),
+                    startAtMs = args?.getLong("at")?.takeIf { it >= 0 },
                 )
-                TvVodScreen(launch = launch, onBack = navController::popBackStack)
+                TvVodScreen(launch = launch, onBack = navController::popBackStack, onOpenVod = { navController.navigate(Routes.vod(it)) })
+            }
+            composable(
+                Routes.CLIP,
+                arguments = listOf(
+                    navArgument("slug") { type = NavType.StringType },
+                    navArgument("login") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("thumb") { type = NavType.StringType; defaultValue = "" },
+                ),
+            ) { backStackEntry ->
+                val args = backStackEntry.arguments
+                val launch = VodLaunch(
+                    vodId = "",
+                    channelLogin = args?.getString("login").orEmpty(),
+                    title = args?.getString("title").orEmpty(),
+                    thumbnailUrl = args?.getString("thumb").orEmpty(),
+                    clipSlug = args?.getString("slug").orEmpty(),
+                )
+                // Watch full video opens the broadcast on top, so BACK returns to the clip.
+                TvVodScreen(launch = launch, onBack = navController::popBackStack, onOpenVod = { navController.navigate(Routes.vod(it)) })
+            }
+            composable(
+                Routes.LINK,
+                arguments = listOf(navArgument("url") { type = NavType.StringType; defaultValue = "" }),
+            ) { backStackEntry ->
+                TvLinkScreen(
+                    url = backStackEntry.arguments?.getString("url").orEmpty(),
+                    onOpen = { navController.openInsteadOf(Routes.LINK, it) },
+                    onBack = navController::popBackStack,
+                )
             }
         }
     }
+    // Consumed once the graph exists, so a link that started the app opens over Home.
+    LaunchedEffect(pendingOpen) {
+        pendingOpen?.filterNotNull()?.collect { route ->
+            pendingOpen.value = null
+            runCatching { navController.navigate(route) }
+        }
+    }
+}
+
+/** The route that shows [this] target. Null for [OpenTarget.Unavailable], which has no screen. */
+internal fun OpenTarget.route(): String? = when (this) {
+    is OpenTarget.Stream -> Routes.stream(login)
+    is OpenTarget.Channel -> Routes.channel(login)
+    is OpenTarget.Vod -> Routes.vod(
+        VodLaunch(
+            vodId = video.id,
+            channelLogin = video.userLogin,
+            title = video.title,
+            thumbnailUrl = VodFormat.thumbnail(video.thumbnailUrl),
+            startAtMs = startSeconds * 1000,
+        ),
+    )
+    // Clips play in the VOD player, in its clip mode.
+    is OpenTarget.Clip -> Routes.clip(VodLaunch.forClip(clip))
+    is OpenTarget.Unavailable -> null
+}
+
+/** Opens [target] in place of the [placeholder] screen that looked it up, so BACK skips it. */
+private fun NavHostController.openInsteadOf(placeholder: String, target: OpenTarget) {
+    val route = target.route() ?: return
+    navigate(route) { popUpTo(placeholder) { inclusive = true } }
 }

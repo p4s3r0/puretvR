@@ -7,31 +7,36 @@ import com.puretv.twitch.core.chat.BadgeRepository
 import com.puretv.twitch.core.chat.ChatUserCardLoader
 import com.puretv.twitch.core.chat.TwitchChatClient
 import com.puretv.twitch.core.emotes.EmoteRepository
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.core.model.ChatMessage
 import com.puretv.twitch.core.model.StreamQuality
 import com.puretv.twitch.core.repository.ChannelRepository
-import com.puretv.twitch.core.stream.PlayableStreamCache
+import com.puretv.twitch.core.repository.VodRepository
 import com.puretv.twitch.core.stream.Failure
 import com.puretv.twitch.core.stream.FailureKind
+import com.puretv.twitch.core.stream.MasterPlaylistResult
+import com.puretv.twitch.core.stream.PlayableStreamCache
+import com.puretv.twitch.core.vod.VodChatReplayController
+import com.puretv.twitch.core.vod.VodFailures
+import com.puretv.twitch.core.vod.WatchProgress
+import com.puretv.twitch.core.vod.loadVodEmoteIndex
 import com.puretv.twitch.desktop.data.DesktopSettingsStore
+import com.puretv.twitch.desktop.data.WatchProgressStore
 import com.puretv.twitch.desktop.notify.DesktopLiveNotifier
 import com.puretv.twitch.desktop.player.ChannelClaims
 import com.puretv.twitch.desktop.player.DEFAULT_VOLUME
 import com.puretv.twitch.desktop.player.DesktopPlayerProvider
 import com.puretv.twitch.desktop.player.LocalStreamProxy
+import com.puretv.twitch.desktop.player.NETWORK_TROUBLE_GRACE_MS
+import com.puretv.twitch.desktop.player.NetworkReturnDetector
 import com.puretv.twitch.desktop.player.PlaybackStallWatchdog
 import com.puretv.twitch.desktop.player.ProxyUnavailableException
 import com.puretv.twitch.desktop.player.TILE_AUDIO_OUTPUT
 import com.puretv.twitch.desktop.player.TileQuality
 import com.puretv.twitch.desktop.player.VlcEngines
 import com.puretv.twitch.desktop.player.VlcPlayer
-import com.puretv.twitch.core.repository.VodRepository
-import com.puretv.twitch.core.stream.MasterPlaylistResult
-import com.puretv.twitch.core.vod.VodChatReplayController
-import com.puretv.twitch.core.vod.VodFailures
-import com.puretv.twitch.core.vod.WatchProgress
-import com.puretv.twitch.core.vod.loadVodEmoteIndex
-import com.puretv.twitch.desktop.data.WatchProgressStore
+import com.puretv.twitch.desktop.player.liveStreamTroubled
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,12 +44,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -58,6 +63,8 @@ data class TileInfo(
     /** Null until the tile's player exists (libVLC is built off the UI thread). */
     val player: VlcPlayer? = null,
     val adBlockStatus: AdBlockStatus = AdBlockStatus.UNKNOWN,
+    /** When a held break should end (wall clock), for the tile pill's countdown. */
+    val adBreakEndsAtMs: Long? = null,
     val isBuffering: Boolean = true,
     /** Why this tile cannot play, in words; null while it plays or is still trying. */
     val message: String? = null,
@@ -113,6 +120,10 @@ class MultiViewViewModel(
     private val admit: () -> Boolean = { true },
     // Fills in the chat user card (profile and follow date). Null leaves the card at what chat knows.
     userCardLoader: ChatUserCardLoader? = null,
+    // Prefetches chat emotes into the image disk cache; null (tests) skips it.
+    emoteDownloader: com.puretv.twitch.desktop.ui.emotes.EmoteDownloader? = null,
+    // Records past-video tiles in the watch history with each progress save; null (tests) records nothing.
+    private val historyWriter: com.puretv.twitch.desktop.data.HistoryWriter? = null,
 ) : DesktopViewModel(), MultiTileHost {
 
     // New tiles start at the volume the viewer last had on the normal stream screen, when
@@ -142,7 +153,7 @@ class MultiViewViewModel(
     // One chat connection for the whole screen, following the active tile.
     private val chat = MultiChatSession(
         chatClient, emoteRepository, badgeRepository, channelRepository, apiClient, settingsStore, scope,
-        userCardLoader = userCardLoader,
+        userCardLoader = userCardLoader, emoteDownloader = emoteDownloader,
     )
     val chatState: StateFlow<MultiChatState> = chat.state
     fun startReply(message: ChatMessage) = chat.startReply(message)
@@ -166,6 +177,12 @@ class MultiViewViewModel(
         @Volatile var startMs = 0L
         @Volatile var loadJob: Job? = null
         @Volatile var autoRetries = 0
+        // Its retries ran out on an error a working network may clear (see watchNetwork).
+        @Volatile var recoverableFailure = false
+        // When it was last (re)started, so a retry waiting out its pause does not start it twice.
+        @Volatile var lastStartMs = 0L
+        // The position last recorded in the watch history (past videos only).
+        @Volatile var lastHistoryMs = -1L
         @Volatile var playingHeight = 0
         @Volatile var closed = false
         private val freed = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -222,13 +239,51 @@ class MultiViewViewModel(
                     // A past video that is paused or seeking is not stalled.
                     if (rt.vod != null) continue
                     val player = rt.player ?: continue
-                    if (rt.watchdog.sample(player.status.value, now)) {
-                        // A stalled session should not be reused: mint a fresh one.
-                        playableStreamCache.invalidate(rt.login)
+                    if (rt.watchdog.sample(player.status.value, now, localStreamProxy.adHoldActivityMs(rt.login))) {
+                        // The first restart keeps the session; one that follows a restart that did not help
+                        // gives it up (see PlaybackStallWatchdog.mintsFreshSession).
+                        val fresh = rt.watchdog.mintsFreshSession
+                        localStreamProxy.noteWatchdogRestart(rt.login, "no playback progress, " + if (fresh) "new session" else "same session")
+                        if (fresh) playableStreamCache.invalidate(rt.login)
                         startPlayback(rt)
                     }
                 }
+                // A tile down for want of a network is reloaded as soon as it returns; the
+                // network is only looked at while one is (see NetworkReturnDetector).
+                if (networkWatch?.isActive != true && anyTileTroubled()) networkWatch = scope.launch { watchNetwork() }
             }
+        }
+    }
+
+    // Looks at the network while (and only while) a live tile is in trouble.
+    @Volatile private var networkWatch: Job? = null
+
+    private fun tileTroubled(rt: Runtime): Boolean {
+        if (rt.vod != null || rt.closed) return false
+        val player = rt.player ?: return false
+        val failureShown = _state.value.info[rt.id]?.message != null
+        return liveStreamTroubled(hasUrl = true, failureShown, rt.recoverableFailure, player.status.value)
+    }
+
+    private fun anyTileTroubled(): Boolean = synchronized(lock) { runtimes.values.toList() }.any(::tileTroubled)
+
+    /** As on the single stream screen: each return of the network restarts the troubled tiles once. */
+    private suspend fun watchNetwork() {
+        delay(NETWORK_TROUBLE_GRACE_MS)
+        while (anyTileTroubled()) {
+            if (!NetworkReturnDetector.awaitReturn(stillNeeded = ::anyTileTroubled)) return
+            chat.redialNow()
+            val troubled = synchronized(lock) { runtimes.values.toList() }.filter(::tileTroubled)
+            for (rt in troubled) {
+                rt.autoRetries = 0
+                rt.recoverableFailure = false
+                updateInfo(rt.id) { it.copy(message = null) }
+                playableStreamCache.invalidate(rt.login)
+                rt.watchdog.reset()
+                startPlayback(rt)
+            }
+            // Let the restarts get going before looking again.
+            delay(NETWORK_TROUBLE_GRACE_MS)
         }
     }
 
@@ -238,7 +293,7 @@ class MultiViewViewModel(
             _state.update {
                 it.copy(
                     fatalError = (started.exceptionOrNull() as? ProxyUnavailableException)?.message
-                        ?: "PureTV's local video proxy could not start. Try closing other PureTV windows and reopening multi-stream.",
+                        ?: tr(Str.MultiProxyFailed),
                 )
             }
         }
@@ -395,7 +450,7 @@ class MultiViewViewModel(
         val rt = Runtime(tile.id, tile.login, tile.vod)
         synchronized(lock) { runtimes[tile.id] = rt }
         if (rt.vod == null) claims.acquire(rt.login)
-        _state.update { it.copy(info = it.info + (tile.id to TileInfo(displayName = tile.login.ifBlank { "Past video" }))) }
+        _state.update { it.copy(info = it.info + (tile.id to TileInfo(displayName = tile.login.ifBlank { tr(Str.PastVideo) }))) }
         val setup = scope.launch {
             // libVLC is built on first use and its plugin scan is slow: not on the UI thread.
             // On the instance the audio normalizer setting asks for, and it follows later changes.
@@ -468,6 +523,9 @@ class MultiViewViewModel(
                 adBlockEngine.statusFor(rt.login).collect { status -> updateInfo(rt.id) { it.copy(adBlockStatus = status) } }
             }
             rt.jobs += scope.launch {
+                adBlockEngine.breakEndsAtFor(rt.login).collect { ends -> updateInfo(rt.id) { it.copy(adBreakEndsAtMs = ends) } }
+            }
+            rt.jobs += scope.launch {
                 player.status.map { it.isBuffering to it.isPlaying }.distinctUntilChanged().collect { (buffering, playing) ->
                     updateInfo(rt.id) { it.copy(isBuffering = buffering && !playing, message = if (playing) null else it.message) }
                 }
@@ -477,21 +535,33 @@ class MultiViewViewModel(
                 // happened, explain a stream that cannot play, and retry the others with
                 // a fresh session after a growing pause.
                 player.status.map { it.error to it.isPlaying }.distinctUntilChanged().collect { (error, playing) ->
-                    if (playing) rt.autoRetries = 0
+                    if (playing) {
+                        rt.autoRetries = 0
+                        rt.recoverableFailure = false
+                    }
                     if (error == null || rt.closed) return@collect
                     val failure = localStreamProxy.failureFor(rt.login)
                     when {
-                        failure != null && failure.kind in FINAL_FAILURES ->
+                        failure != null && failure.kind in FINAL_FAILURES -> {
+                            rt.recoverableFailure = false
                             updateInfo(rt.id) { it.copy(message = failure.message()) }
+                        }
                         rt.autoRetries < AUTO_RETRY_DELAYS_MS.size -> {
+                            val pausedAt = System.currentTimeMillis()
                             delay(AUTO_RETRY_DELAYS_MS[rt.autoRetries])
+                            // Restarted meanwhile (the network came back): that start is the retry.
+                            if (rt.lastStartMs >= pausedAt) return@collect
                             rt.autoRetries++
                             playableStreamCache.invalidate(rt.login)
                             rt.watchdog.reset()
                             if (!rt.closed) startPlayback(rt)
                         }
-                        else -> updateInfo(rt.id) {
-                            it.copy(message = (failure ?: Failure(FailureKind.UNKNOWN, error)).message())
+                        else -> {
+                            // Retries ran out: the network coming back may still clear it.
+                            rt.recoverableFailure = true
+                            updateInfo(rt.id) {
+                                it.copy(message = (failure ?: Failure(FailureKind.UNKNOWN, error)).message())
+                            }
                         }
                     }
                 }
@@ -591,18 +661,22 @@ class MultiViewViewModel(
         val s = rt.player?.status?.value ?: return
         if (!VodTileLogic.shouldSave(s.positionMs, s.durationMs)) return
         // A tile that does not know its title or channel yet keeps what Continue Watching already has.
-        progressStore.save(
-            VodTileLogic.mergedProgress(
-                existing = progressStore.get(vod.videoId),
-                videoId = vod.videoId,
-                title = vod.title,
-                channelLogin = vod.channelLogin,
-                thumbnailUrl = vod.thumbnailUrl,
-                positionMs = s.positionMs,
-                durationMs = s.durationMs,
-                now = System.currentTimeMillis(),
-            ),
+        val progress = VodTileLogic.mergedProgress(
+            existing = progressStore.get(vod.videoId),
+            videoId = vod.videoId,
+            title = vod.title,
+            channelLogin = vod.channelLogin,
+            thumbnailUrl = vod.thumbnailUrl,
+            positionMs = s.positionMs,
+            durationMs = s.durationMs,
+            now = System.currentTimeMillis(),
         )
+        progressStore.save(progress)
+        // Not while paused in place: the history file is rewritten on each record.
+        if (progress.channelLogin.isNotBlank() && rt.lastHistoryMs != s.positionMs) {
+            rt.lastHistoryMs = s.positionMs
+            historyWriter?.video(progress)
+        }
     }
 
     /** Chat replay follows the selected tile when it is a past video, and fades out otherwise. */
@@ -648,6 +722,7 @@ class MultiViewViewModel(
         synchronized(lock) {
             if (rt.closed) return
             rt.playingHeight = height
+            rt.lastStartMs = System.currentTimeMillis()
             player.play(LocalStreamProxy.tileStreamUrl(rt.login, height), lowLatency = lowLatency)
         }
         applyAudio()

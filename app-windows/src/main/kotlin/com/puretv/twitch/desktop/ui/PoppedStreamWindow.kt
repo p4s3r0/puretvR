@@ -1,9 +1,5 @@
 package com.puretv.twitch.desktop.ui
 
-import androidx.compose.runtime.snapshotFlow
-import com.puretv.twitch.desktop.platform.NativeFullscreenExit
-import com.puretv.twitch.desktop.platform.ShortcutKey
-import com.puretv.twitch.desktop.platform.WindowChrome
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
@@ -30,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -46,7 +43,14 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import com.puretv.twitch.core.adblock.AdBlockStatus
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.desktop.data.DesktopSettingsStore
+import com.puretv.twitch.desktop.platform.NativeFullscreenExit
+import com.puretv.twitch.desktop.platform.SettleWatch
+import com.puretv.twitch.desktop.platform.ShortcutKey
+import com.puretv.twitch.desktop.platform.WindowChrome
+import com.puretv.twitch.desktop.platform.WindowTransitions
 import com.puretv.twitch.desktop.platform.WindowsNative
 import com.puretv.twitch.desktop.player.VlcPlayerView
 import com.puretv.twitch.desktop.ui.components.AdBlockPill
@@ -59,8 +63,6 @@ import com.puretv.twitch.desktop.ui.theme.PureTvDesktopTheme
 import com.puretv.twitch.desktop.ui.theme.PureTvTheme
 import com.puretv.twitch.desktop.ui.theme.ShapeIntensity
 import com.puretv.twitch.desktop.ui.theme.ThemeVariant
-import kotlinx.coroutines.delay
-import org.koin.core.Koin
 import java.awt.Dimension
 import java.awt.Frame
 import java.awt.KeyEventDispatcher
@@ -70,6 +72,8 @@ import java.awt.event.ComponentEvent
 import java.awt.event.KeyEvent
 import javax.swing.SwingUtilities
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import org.koin.core.Koin
 
 private val VIDEO_FRAME = 2.dp
 
@@ -165,44 +169,16 @@ private fun PoppedStreamWindow(
     ) {
         val awtWindow = window
         remember(awtWindow) { WindowChrome.styleNativeFrame(awtWindow); WindowChrome.darkGround(awtWindow) }
-        var restore by remember { mutableStateOf<MiniRect?>(null) }
+        // Borderless fullscreen on the monitor the window is on, the way the main window does it.
+        val fs = remember(awtWindow) { PopoutFullscreen(awtWindow, windowState, gate) { fullscreen = it } }
+        DisposableEffect(fs) { onDispose { fs.dispose() } }
         // The OS can end its fullscreen on its own (green button, a window manager shortcut).
         val nativeExit = remember { NativeFullscreenExit() }
         LaunchedEffect(Unit) {
             if (!WindowChrome.nativeFullscreen()) return@LaunchedEffect
             snapshotFlow { windowState.placement }.collect { placement ->
-                if (nativeExit.left(gate.fullscreen, placement)) {
-                    gate.fullscreen = false
-                    fullscreen = false
-                }
+                if (nativeExit.left(fs.isOn, placement)) fs.osLeft()
             }
-        }
-
-        // Borderless fullscreen on the monitor the window is on, the way the main window does it:
-        // no exclusive mode, which fights the video surface.
-        fun setFullscreen(on: Boolean) {
-            if (on == gate.fullscreen) return
-            if (on && WindowChrome.nativeFullscreen()) {
-                gate.fullscreen = true
-                windowState.placement = WindowPlacement.Fullscreen
-            } else if (!on && WindowChrome.nativeFullscreen()) {
-                windowState.placement = WindowPlacement.Floating
-                gate.fullscreen = false
-            } else if (on) {
-                // Before the bounds change: the resize events that follow must not be saved as a place.
-                gate.fullscreen = true
-                restore = MiniRect(awtWindow.x, awtWindow.y, awtWindow.width, awtWindow.height)
-                windowState.placement = WindowPlacement.Floating
-                awtWindow.extendedState = Frame.NORMAL
-                awtWindow.bounds = awtWindow.graphicsConfiguration.bounds
-            } else {
-                val back = restore
-                restore = null
-                awtWindow.extendedState = Frame.NORMAL
-                if (back != null) awtWindow.setBounds(back.x, back.y, back.width, back.height)
-                gate.fullscreen = false
-            }
-            fullscreen = on
         }
 
         // Windows-native edge resize and snapping for the borderless frame, once it is shown.
@@ -261,7 +237,7 @@ private fun PoppedStreamWindow(
                     keyCode = e.keyCode,
                     ctrl = ShortcutKey.isDown(e),
                     alt = e.isAltDown,
-                    fullscreen = gate.fullscreen,
+                    fullscreen = fs.isOn,
                     isRepeat = isRepeat,
                     shift = e.isShiftDown,
                     vod = tile.isVod,
@@ -279,8 +255,8 @@ private fun PoppedStreamWindow(
                     PopoutShortcutAction.VolumeUp -> viewModel.nudgeVolume(tileId, up = true)
                     PopoutShortcutAction.VolumeDown -> viewModel.nudgeVolume(tileId, up = false)
                     PopoutShortcutAction.ToggleMute -> viewModel.toggleMute(tileId)
-                    PopoutShortcutAction.ToggleFullscreen -> setFullscreen(!gate.fullscreen)
-                    PopoutShortcutAction.ExitFullscreen -> setFullscreen(false)
+                    PopoutShortcutAction.ToggleFullscreen -> fs.toggle()
+                    PopoutShortcutAction.ExitFullscreen -> fs.set(false)
                     PopoutShortcutAction.CloseTile -> session.closeTile(tileId)
                     PopoutShortcutAction.Dock -> dockBack()
                 }
@@ -314,14 +290,14 @@ private fun PoppedStreamWindow(
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(16.dp),
                     )
-                    player == null -> Text("Starting...", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    player == null -> Text(tr(Str.Starting), color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                     else -> VlcPlayerView(
                         vlcPlayer = player,
                         modifier = Modifier.fillMaxSize(),
                         onUserActivity = { session.sleep.onActivity() },
                         onClick = {
                             viewModel.setActive(tileId)
-                            if (doubleClick.click(System.currentTimeMillis())) SwingUtilities.invokeLater { setFullscreen(!gate.fullscreen) }
+                            if (doubleClick.click(System.currentTimeMillis())) SwingUtilities.invokeLater { fs.toggle() }
                         },
                     )
                 }
@@ -339,7 +315,7 @@ private fun PoppedStreamWindow(
                     .fillMaxWidth()
                     .height(PopoutLayout.STRIP_HEIGHT.dp)
                     .background(c.surfaceContainer)
-                    .windowDrag(awtWindow, enabled = !fullscreen, onClick = { viewModel.setActive(tileId) }, onDoubleClick = { setFullscreen(!gate.fullscreen) })
+                    .windowDrag(awtWindow, enabled = !fullscreen, onClick = { viewModel.setActive(tileId) }, onDoubleClick = { fs.toggle() })
                     .padding(start = 8.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -360,11 +336,11 @@ private fun PoppedStreamWindow(
                         Text(tile.vod?.title?.ifBlank { null } ?: info.displayName, style = MaterialTheme.typography.titleSmall, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val sub = when {
                             info.message != null -> info.message
-                            audible -> "You are listening"
-                            tile.silent -> if (active) "Selected, sound off" else "Sound off"
-                            info.isBuffering -> "Loading..."
-                            active -> "Selected"
-                            else -> "Click to select"
+                            audible -> tr(Str.TileListening)
+                            tile.silent -> tr(if (active) Str.TileSelectedSoundOff else Str.TileSoundOff)
+                            info.isBuffering -> tr(Str.Loading)
+                            active -> tr(Str.TileSelected)
+                            else -> tr(Str.TileClickToSelect)
                         }
                         Text(
                             sub,
@@ -375,10 +351,10 @@ private fun PoppedStreamWindow(
                         )
                     }
                 }
-                if (!tile.isVod && (info.adBlockStatus != AdBlockStatus.UNKNOWN || info.player != null)) AdBlockPill(info.adBlockStatus)
+                if (!tile.isVod && (info.adBlockStatus != AdBlockStatus.UNKNOWN || info.player != null)) AdBlockPill(info.adBlockStatus, breakEndsAtMs = info.adBreakEndsAtMs)
                 ExpressiveIconButton(
                     icon = if (tile.silent) ExpressiveIcons.VolumeOff else ExpressiveIcons.VolumeUp,
-                    contentDescription = if (tile.silent) "Unmute ${info.displayName}" else "Mute ${info.displayName}",
+                    contentDescription = tr(if (tile.silent) Str.UnmuteName else Str.MuteName, "name" to info.displayName),
                     onClick = { viewModel.toggleMute(tileId) },
                     boxSize = 36.dp,
                     iconSize = 18.dp,
@@ -390,14 +366,14 @@ private fun PoppedStreamWindow(
                 )
                 ExpressiveIconButton(
                     icon = ExpressiveIcons.Chat,
-                    contentDescription = "Chat, in the main PureTV window",
+                    contentDescription = tr(Str.PopChatInMain),
                     onClick = { session.requestGrid() },
                     boxSize = 36.dp,
                     iconSize = 18.dp,
                 )
                 ExpressiveIconButton(
                     icon = ExpressiveIcons.Add,
-                    contentDescription = "Add another channel",
+                    contentDescription = tr(Str.AddAnotherChannel),
                     onClick = { session.requestGrid() },
                     boxSize = 36.dp,
                     iconSize = 18.dp,
@@ -405,21 +381,21 @@ private fun PoppedStreamWindow(
                 )
                 ExpressiveIconButton(
                     icon = ExpressiveIcons.Grid,
-                    contentDescription = "Dock back into multi-stream",
+                    contentDescription = tr(Str.PopDockBack),
                     onClick = ::dockBack,
                     boxSize = 36.dp,
                     iconSize = 18.dp,
                 )
                 ExpressiveIconButton(
                     icon = if (fullscreen) ExpressiveIcons.FullscreenExit else ExpressiveIcons.Fullscreen,
-                    contentDescription = if (fullscreen) "Leave fullscreen" else "Fullscreen on this monitor",
-                    onClick = { setFullscreen(!fullscreen) },
+                    contentDescription = tr(if (fullscreen) Str.LeaveFullscreen else Str.PopFullscreenHere),
+                    onClick = { fs.toggle() },
                     boxSize = 36.dp,
                     iconSize = 18.dp,
                 )
                 ExpressiveIconButton(
                     icon = ExpressiveIcons.Close,
-                    contentDescription = "Close ${info.displayName}",
+                    contentDescription = tr(Str.CloseName, "name" to info.displayName),
                     onClick = { session.closeTile(tileId) },
                     boxSize = 36.dp,
                     iconSize = 18.dp,
@@ -473,3 +449,130 @@ private fun Modifier.windowDrag(
         }
     }
 }
+
+/**
+ * Fullscreen for a popped-out window, paced like the main window's (see AppShellController):
+ * one change at a time, the last request wins, and the next waits for the window to settle.
+ * On Windows it is the same single-step native borderless fullscreen as the main window
+ * ([WindowsNative.enterFullscreen]), which gives back the maximized state on the way out.
+ * [gate] keeps the bounds saver away until a change has settled. UI thread only.
+ */
+private class PopoutFullscreen(
+    private val window: Frame,
+    private val windowState: androidx.compose.ui.window.WindowState,
+    private val gate: PopoutSaveGate,
+    private val onChanged: (Boolean) -> Unit,
+) {
+    private val pacing = TransitionGate<Boolean>(POPOUT_FS_INTERVAL_MS) { from, to -> from != to }
+    private var on = false
+    private var transitionName = ""
+    private var nativeTarget: Boolean? = null
+
+    // Windows' fallback when the native step fails: where the window was.
+    private var restore: MiniRect? = null
+
+    private val settle = SettleWatch(
+        window,
+        maxMs = if (WindowChrome.nativeFullscreen()) 2_500 else 1_500,
+        reached = { nativeTarget?.let { (windowState.placement == WindowPlacement.Fullscreen) == it } ?: true },
+        onSettled = ::settled,
+    )
+    private val deferred = javax.swing.Timer(0) { pacing.takeDue()?.let(::set) }.apply { isRepeats = false }
+
+    val isOn: Boolean get() = on
+
+    /** On or off, against what was asked for last (a change still on its way included). */
+    fun toggle() = set(!(pacing.pending ?: on))
+
+    fun set(want: Boolean) {
+        if (!window.isShowing) {
+            abandon()
+            apply(want)
+            return
+        }
+        when (val d = pacing.request(want, on, System.currentTimeMillis())) {
+            TransitionGate.Decision.Apply -> apply(want)
+            is TransitionGate.Decision.Deferred -> {
+                deferred.initialDelay = d.delayMs.toInt().coerceAtLeast(1)
+                deferred.restart()
+            }
+            else -> Unit
+        }
+    }
+
+    /** The OS ended its own fullscreen (macOS, Linux): the window is already back. */
+    fun osLeft() {
+        on = false
+        gate.fullscreen = false
+        onChanged(false)
+    }
+
+    fun dispose() {
+        abandon()
+        deferred.stop()
+    }
+
+    private fun apply(want: Boolean) {
+        if (want == on) return
+        val showing = window.isShowing
+        transitionName = if (want) "popout.fs.enter" else "popout.fs.exit"
+        nativeTarget = null
+        if (showing) WindowTransitions.begin(window, transitionName)
+        on = want
+        // Before the bounds change: the resize events that follow must not be saved as a place.
+        if (want) gate.fullscreen = true
+        when {
+            WindowChrome.nativeFullscreen() -> {
+                nativeTarget = want
+                windowState.placement = if (want) WindowPlacement.Fullscreen else WindowPlacement.Floating
+            }
+            want -> {
+                WindowsNative.suppressTransitions(window)
+                if (WindowsNative.enterFullscreen(window) == null) {
+                    restore = MiniRect(window.x, window.y, window.width, window.height)
+                    windowState.placement = WindowPlacement.Floating
+                    window.extendedState = Frame.NORMAL
+                    window.bounds = window.graphicsConfiguration.bounds
+                }
+            }
+            else -> {
+                WindowsNative.suppressTransitions(window)
+                val saved = WindowsNative.exitFullscreen(window)
+                if (saved != null) {
+                    if (!showing) windowState.placement = if (saved.maximized) WindowPlacement.Maximized else WindowPlacement.Floating
+                } else {
+                    val back = restore
+                    restore = null
+                    window.extendedState = Frame.NORMAL
+                    if (back != null) window.setBounds(back.x, back.y, back.width, back.height)
+                }
+            }
+        }
+        onChanged(want)
+        if (showing) {
+            WindowTransitions.nativeDone(window, transitionName)
+            settle.start()
+        } else if (!want) {
+            gate.fullscreen = false
+        }
+    }
+
+    private fun settled() {
+        // Only now: the way back has reached its place, so the saver may look again.
+        if (!on) gate.fullscreen = false
+        nativeTarget = null
+        WindowTransitions.end(window, transitionName)
+        pacing.settled(on)?.let(::set)
+    }
+
+    private fun abandon() {
+        settle.cancel()
+        deferred.stop()
+        pacing.reset()
+        nativeTarget = null
+        if (!on) gate.fullscreen = false
+        WindowTransitions.end(window, transitionName)
+    }
+}
+
+private const val POPOUT_FS_INTERVAL_MS = 300L

@@ -17,6 +17,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.desktop.ui.FollowCardState
 import com.puretv.twitch.desktop.ui.theme.PureTvTheme
 import com.puretv.twitch.desktop.ui.theme.PureTvType
@@ -41,10 +43,7 @@ fun FollowCard(state: FollowCardState, onClick: () -> Unit, modifier: Modifier =
                     .clip(shapes.thumbShape),
             ) {
                 if (state.isLive) {
-                    val thumbUrl = state.thumbnailUrl
-                        .takeIf { it.isNotBlank() }
-                        ?.replace("{width}", "440")
-                        ?.replace("{height}", "248")
+                    val thumbUrl = liveThumbnailUrl(state.thumbnailUrl, 440, 248)
                     CoverImage(
                         imageUrl = thumbUrl,
                         seed = state.displayName,
@@ -76,7 +75,7 @@ fun FollowCard(state: FollowCardState, onClick: () -> Unit, modifier: Modifier =
                         modifier = Modifier.align(Alignment.Center),
                     )
                     Text(
-                        "OFFLINE",
+                        tr(Str.Offline).uppercase(),
                         style = PureTvType.badge,
                         color = c.onSurfaceVariant,
                         modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
@@ -93,7 +92,7 @@ fun FollowCard(state: FollowCardState, onClick: () -> Unit, modifier: Modifier =
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    if (state.isLive) state.gameName.ifBlank { state.title } else "Offline",
+                    if (state.isLive) state.gameName.ifBlank { state.title } else tr(Str.Offline),
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (state.isLive) c.primary else c.onSurfaceVariant,
                     maxLines = 1,

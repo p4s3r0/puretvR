@@ -1,5 +1,7 @@
 package com.puretv.twitch.android.ui
 
+import android.app.Activity
+import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -7,19 +9,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import com.puretv.twitch.android.data.SessionManager
-import com.puretv.twitch.android.ui.screens.WelcomeScreen
-import com.puretv.twitch.core.session.SessionState
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filterNotNull
-import org.koin.compose.koinInject
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
@@ -32,38 +28,63 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.NavType
 import androidx.navigation.navArgument
-import android.net.Uri
-import com.puretv.twitch.android.ui.screens.VodPlayerScreen
+import com.puretv.twitch.android.data.AppSettingsStore
+import com.puretv.twitch.android.data.SessionManager
 import com.puretv.twitch.android.ui.components.AskForGoLiveNotifications
 import com.puretv.twitch.android.ui.components.ExpressiveIcons
+import com.puretv.twitch.android.ui.components.LiveMiniBar
 import com.puretv.twitch.android.ui.components.expressiveClickable
 import com.puretv.twitch.android.ui.screens.BrowseScreen
 import com.puretv.twitch.android.ui.screens.CategoryScreen
 import com.puretv.twitch.android.ui.screens.ChannelScreen
 import com.puretv.twitch.android.ui.screens.FollowingScreen
+import com.puretv.twitch.android.ui.screens.HistoryScreen
 import com.puretv.twitch.android.ui.screens.HomeScreen
+import com.puretv.twitch.android.ui.screens.LinkScreen
 import com.puretv.twitch.android.ui.screens.LoginScreen
 import com.puretv.twitch.android.ui.screens.SearchScreen
 import com.puretv.twitch.android.ui.screens.SettingsScreen
 import com.puretv.twitch.android.ui.screens.StreamScreen
+import com.puretv.twitch.android.ui.screens.VodPlayerScreen
+import com.puretv.twitch.android.ui.screens.WelcomeScreen
 import com.puretv.twitch.android.ui.theme.LocalReducedMotion
 import com.puretv.twitch.android.ui.theme.PureTvMotion
 import com.puretv.twitch.android.ui.theme.PureTvTheme
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
+import com.puretv.twitch.core.link.OpenTarget
+import com.puretv.twitch.core.session.SessionState
+import com.puretv.twitch.core.vod.VodFormat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import org.koin.compose.getKoin
+import org.koin.compose.koinInject
 
 /**
  * Navigate, collapsing a rapid double-tap into a single destination. Without
@@ -71,6 +92,30 @@ import com.puretv.twitch.android.ui.theme.PureTvTheme
  * for the stream route, two attach cycles on the shared ExoPlayer).
  */
 private fun NavHostController.go(route: String) = navigate(route) { launchSingleTop = true }
+
+/** The route that shows [target]. Null for [OpenTarget.Unavailable], which has no screen. */
+internal fun OpenTarget.route(): String? = when (this) {
+    is OpenTarget.Stream -> Routes.stream(login)
+    is OpenTarget.Channel -> Routes.channel(login)
+    is OpenTarget.Vod -> Routes.vod(
+        VodLaunch(
+            vodId = video.id,
+            channelLogin = video.userLogin,
+            title = video.title,
+            thumbnailUrl = VodFormat.thumbnail(video.thumbnailUrl),
+            startAtMs = startSeconds * 1000,
+        ),
+    )
+    // Clips play in the VOD player, in its clip mode.
+    is OpenTarget.Clip -> Routes.clip(VodLaunch.forClip(clip))
+    is OpenTarget.Unavailable -> null
+}
+
+/** Opens [target] in place of the [placeholder] screen that looked it up, so Back skips it. */
+private fun NavHostController.openInsteadOf(placeholder: String, target: OpenTarget) {
+    val route = target.route() ?: return
+    navigate(route) { popUpTo(placeholder) { inclusive = true } }
+}
 
 /**
  * Switch bottom-nav tabs, preserving each tab's own back stack and scroll state.
@@ -98,10 +143,13 @@ object Routes {
     const val STREAM = "stream/{channelLogin}"
     const val CHANNEL = "channel/{channelLogin}"
     const val CATEGORY = "category/{gameId}?name={name}"
-    const val VOD = "vod/{vodId}?login={login}&title={title}&thumb={thumb}"
+    const val VOD = "vod/{vodId}?login={login}&title={title}&thumb={thumb}&at={at}"
+    const val CLIP = "clip/{slug}?login={login}&title={title}&thumb={thumb}"
+    const val LINK = "link?url={url}"
+    const val HISTORY = "history"
 
-    fun stream(channelLogin: String) = "stream/$channelLogin"
-    fun channel(channelLogin: String) = "channel/$channelLogin"
+    fun stream(channelLogin: String) = "stream/${Uri.encode(channelLogin)}"
+    fun channel(channelLogin: String) = "channel/${Uri.encode(channelLogin)}"
 
     /**
      * A category. [name] is optional: it titles the screen when nothing in the
@@ -114,17 +162,28 @@ object Routes {
     /** A past broadcast. Titles carry spaces, slashes and ampersands, so every value is encoded. */
     fun vod(launch: VodLaunch) =
         "vod/${Uri.encode(launch.vodId)}?login=${Uri.encode(launch.channelLogin)}" +
+            "&title=${Uri.encode(launch.title)}&thumb=${Uri.encode(launch.thumbnailUrl)}" +
+            (launch.startAtMs?.let { "&at=$it" } ?: "")
+
+    /** A clip, played by the VOD player in clip mode. The details only fill the screen until the clip loads. */
+    fun clip(launch: VodLaunch) =
+        "clip/${Uri.encode(launch.clipSlug.orEmpty())}?login=${Uri.encode(launch.channelLogin)}" +
             "&title=${Uri.encode(launch.title)}&thumb=${Uri.encode(launch.thumbnailUrl)}"
+
+    /** A twitch.tv or puretv:// link from another app, looked up by [LinkScreen]. */
+    fun link(url: String) = "link?url=${Uri.encode(url)}"
 }
 
 /** [filledIcon] marks the selected destination, [outlinedIcon] every other tab. */
-private data class TopTab(val route: String, val label: String, val filledIcon: ImageVector, val outlinedIcon: ImageVector)
+private data class TopTab(val route: String, private val labelKey: Str, val filledIcon: ImageVector, val outlinedIcon: ImageVector) {
+    val label: String get() = tr(labelKey)
+}
 
 private val TOP_TABS = listOf(
-    TopTab(Routes.HOME, "Home", ExpressiveIcons.Home, ExpressiveIcons.HomeOutlined),
-    TopTab(Routes.BROWSE, "Browse", ExpressiveIcons.Browse, ExpressiveIcons.BrowseOutlined),
-    TopTab(Routes.SEARCH, "Search", ExpressiveIcons.Search, ExpressiveIcons.SearchOutlined),
-    TopTab(Routes.FOLLOWING, "Following", ExpressiveIcons.Following, ExpressiveIcons.FollowingOutlined),
+    TopTab(Routes.HOME, Str.NavHome, ExpressiveIcons.Home, ExpressiveIcons.HomeOutlined),
+    TopTab(Routes.BROWSE, Str.NavBrowse, ExpressiveIcons.Browse, ExpressiveIcons.BrowseOutlined),
+    TopTab(Routes.SEARCH, Str.NavSearch, ExpressiveIcons.Search, ExpressiveIcons.SearchOutlined),
+    TopTab(Routes.FOLLOWING, Str.NavFollowing, ExpressiveIcons.Following, ExpressiveIcons.FollowingOutlined),
 )
 
 private val TOP_TAB_ROUTES = TOP_TABS.map { it.route }.toSet()
@@ -141,8 +200,16 @@ fun RootScreen(
     navController: NavHostController = rememberNavController(),
     pendingOpen: MutableStateFlow<String?>? = null,
 ) {
-    val sessionManager = koinInject<SessionManager>()
-    val session by sessionManager.state.collectAsState()
+    // Building the session manager builds the encrypted settings store (a Keystore
+    // key and a decrypt). The app starts that on IO at launch; resolved here in the
+    // first composition, the main thread waited for it. Until it is ready the window
+    // background shows, which is what the first frame looked like while it waited.
+    val koin = getKoin()
+    val sessionManager by produceState<SessionManager?>(null) {
+        value = withContext(Dispatchers.IO) { koin.get<SessionManager>() }
+    }
+    val manager = sessionManager ?: return
+    val session by manager.state.collectAsState()
     val loggedIn = session is SessionState.LoggedIn
     AnimatedContent(
         targetState = loggedIn,
@@ -195,16 +262,62 @@ fun MainScaffold(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val showBar = currentRoute in TOP_TAB_ROUTES
+
+    // The live stream, kept in the Activity's view model store so it can outlive the stream
+    // screen in the mini player (see LiveStreamHost).
+    val liveHolder: LiveStreamHostHolder = viewModel()
+    val live = liveHolder.host
+    val settingsStore = koinInject<AppSettingsStore>()
+    val miniEnabled by remember(settingsStore) { settingsStore.flow.map { it.miniPlayerOnLeave }.distinctUntilChanged() }
+        .collectAsState(initial = liveHolder.miniPlayerEnabled)
+    LaunchedEffect(miniEnabled) {
+        liveHolder.miniPlayerEnabled = miniEnabled
+        live.settingChanged(miniEnabled)
+    }
+    // Leaving the stream screen docks or ends its stream; a past broadcast or clip closes the mini player.
+    LaunchedEffect(currentRoute) { live.routeChanged(currentRoute) }
+    // Signing out leaves the shell: nothing plays on behind the welcome screen. A recreated
+    // Activity (a font or language change) keeps the stream, as its view models do.
+    val activity = LocalContext.current as? Activity
+    DisposableEffect(live) { onDispose { if (activity?.isChangingConfigurations != true) live.endAll() } }
+
+    val docked = live.docked
+    val showMini = docked != null && !currentRoute.hostsPlayer()
     Scaffold(
         containerColor = c.surfaceLowest,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            if (showBar) {
-                ExpressiveBottomBar(currentRoute = currentRoute, onSelect = { navController.switchTab(it) })
+            Column {
+                // Above the tabs; on a page without them it clears the navigation bar itself.
+                val lastDocked = remember { arrayOfNulls<StreamSession>(1) }
+                if (docked != null) lastDocked[0] = docked
+                AnimatedVisibility(visible = showMini, enter = PureTvMotion.BannerEnter, exit = PureTvMotion.BannerExit) {
+                    val session = lastDocked[0] ?: return@AnimatedVisibility
+                    // Closing ends the session while the bar slides away: the ended session's
+                    // view model, never a new one in its emptied store (see sessionViewModel).
+                    val viewModel = sessionViewModel(session) ?: return@AnimatedVisibility
+                    LiveMiniBar(
+                        viewModel = viewModel,
+                        login = session.login,
+                        onOpen = { live.expandTarget()?.let { navController.go(Routes.stream(it)) } },
+                        onClose = live::close,
+                        modifier = if (showBar) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars),
+                    )
+                }
+                if (showBar) {
+                    ExpressiveBottomBar(currentRoute = currentRoute, onSelect = { navController.switchTab(it) })
+                }
             }
         },
     ) { innerPadding ->
-        PureTvNavHost(navController = navController, modifier = Modifier.padding(innerPadding))
+        CompositionLocalProvider(LocalLiveStreamHost provides live) {
+            // Consumed, so a page that clears the navigation bar itself does not clear it again
+            // above the mini player. Tabs never do, and the rest only have padding with it up.
+            PureTvNavHost(
+                navController = navController,
+                modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
+            )
+        }
     }
 }
 
@@ -280,7 +393,7 @@ private fun ExpressiveBottomBar(currentRoute: String?, onSelect: (String) -> Uni
 }
 
 /** Routes that host the video surface: they fade only, so the surface is never moved, scaled or recreated. */
-private fun String?.hostsPlayer() = this == Routes.STREAM || this == Routes.VOD
+private fun String?.hostsPlayer() = this == Routes.STREAM || this == Routes.VOD || this == Routes.CLIP
 
 @Composable
 fun PureTvNavHost(navController: NavHostController, modifier: Modifier = Modifier) {
@@ -326,6 +439,7 @@ fun PureTvNavHost(navController: NavHostController, modifier: Modifier = Modifie
                 onOpenSearch = { navController.switchTab(Routes.SEARCH) },
                 onOpenVod = { navController.go(Routes.vod(it)) },
                 onOpenSettings = { navController.go(Routes.SETTINGS) },
+                onOpenHistory = { navController.go(Routes.HISTORY) },
                 onOpenLogin = { navController.go(Routes.LOGIN) },
             )
         }
@@ -345,6 +459,12 @@ fun PureTvNavHost(navController: NavHostController, modifier: Modifier = Modifie
                 onOpenLogin = { navController.go(Routes.LOGIN) },
             )
         }
+        composable(Routes.HISTORY) {
+            HistoryScreen(
+                onOpen = { target -> target.route()?.let { navController.go(it) } },
+                onBack = navController::popBackStack,
+            )
+        }
         composable(Routes.SETTINGS) {
             SettingsScreen(onBack = navController::popBackStack)
         }
@@ -353,7 +473,11 @@ fun PureTvNavHost(navController: NavHostController, modifier: Modifier = Modifie
         }
         composable(Routes.STREAM) { backStackEntry ->
             val channelLogin = backStackEntry.arguments?.getString("channelLogin").orEmpty()
-            StreamScreen(channelLogin = channelLogin, onBack = navController::popBackStack)
+            StreamScreen(
+                channelLogin = channelLogin,
+                onBack = navController::popBackStack,
+                onOpenChannel = { navController.go(Routes.channel(it)) },
+            )
         }
         composable(Routes.CHANNEL) { backStackEntry ->
             val channelLogin = backStackEntry.arguments?.getString("channelLogin").orEmpty()
@@ -361,6 +485,7 @@ fun PureTvNavHost(navController: NavHostController, modifier: Modifier = Modifie
                 channelLogin = channelLogin,
                 onWatch = { navController.go(Routes.stream(channelLogin)) },
                 onOpenVod = { navController.go(Routes.vod(it)) },
+                onOpenClip = { navController.go(Routes.clip(VodLaunch.forClip(it))) },
                 onBack = navController::popBackStack,
             )
         }
@@ -371,6 +496,7 @@ fun PureTvNavHost(navController: NavHostController, modifier: Modifier = Modifie
                 navArgument("login") { type = NavType.StringType; defaultValue = "" },
                 navArgument("title") { type = NavType.StringType; defaultValue = "" },
                 navArgument("thumb") { type = NavType.StringType; defaultValue = "" },
+                navArgument("at") { type = NavType.LongType; defaultValue = -1L },
             ),
         ) { backStackEntry ->
             val args = backStackEntry.arguments
@@ -379,8 +505,39 @@ fun PureTvNavHost(navController: NavHostController, modifier: Modifier = Modifie
                 channelLogin = args?.getString("login").orEmpty(),
                 title = args?.getString("title").orEmpty(),
                 thumbnailUrl = args?.getString("thumb").orEmpty(),
+                startAtMs = args?.getLong("at")?.takeIf { it >= 0 },
             )
-            VodPlayerScreen(launch = launch, onBack = navController::popBackStack)
+            VodPlayerScreen(launch = launch, onBack = navController::popBackStack, onOpenVod = { navController.go(Routes.vod(it)) })
+        }
+        composable(
+            Routes.CLIP,
+            arguments = listOf(
+                navArgument("slug") { type = NavType.StringType },
+                navArgument("login") { type = NavType.StringType; defaultValue = "" },
+                navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                navArgument("thumb") { type = NavType.StringType; defaultValue = "" },
+            ),
+        ) { backStackEntry ->
+            val args = backStackEntry.arguments
+            val launch = VodLaunch(
+                vodId = "",
+                channelLogin = args?.getString("login").orEmpty(),
+                title = args?.getString("title").orEmpty(),
+                thumbnailUrl = args?.getString("thumb").orEmpty(),
+                clipSlug = args?.getString("slug").orEmpty(),
+            )
+            // Watch full video opens the broadcast on top, so Back returns to the clip.
+            VodPlayerScreen(launch = launch, onBack = navController::popBackStack, onOpenVod = { navController.go(Routes.vod(it)) })
+        }
+        composable(
+            Routes.LINK,
+            arguments = listOf(navArgument("url") { type = NavType.StringType; defaultValue = "" }),
+        ) { backStackEntry ->
+            LinkScreen(
+                url = backStackEntry.arguments?.getString("url").orEmpty(),
+                onOpen = { navController.openInsteadOf(Routes.LINK, it) },
+                onBack = navController::popBackStack,
+            )
         }
         composable(
             Routes.CATEGORY,

@@ -36,6 +36,15 @@ interface DesktopPlayer {
      * asks the backend to start closer to the live edge; VODs leave it off.
      */
     fun play(streamUrl: String, lowLatency: Boolean = false)
+
+    /**
+     * Plays [streamUrl] (a file, not a live stream) from [startMs] in. The backends open the
+     * media at that place rather than seeking once it is up: a seek issued right after a new
+     * [play] can land on the previous media, which may still report seekable, and the new one
+     * then starts at 0. The default, for players that cannot, starts at the beginning.
+     */
+    fun playAt(streamUrl: String, startMs: Long) = play(streamUrl)
+
     fun pause()
     fun resume()
     fun togglePlayPause()
@@ -43,6 +52,13 @@ interface DesktopPlayer {
     fun seekTo(positionMs: Long)
     fun setVolume(volume: Int)
     fun toggleMute()
+
+    /**
+     * Plays the current video at [speed] (see core VodSpeed; coerced to an offered one).
+     * Past broadcasts only: every [play] goes back to 1x, so a live stream (and the next
+     * video, until its screen sets its own speed) never inherits it. Default no-op.
+     */
+    fun setSpeed(speed: Float) {}
 
     /** Binds the video output to [panel]'s native surface. EDT-only; see lifecycle note above. */
     fun attachToPanel(panel: Component)
@@ -84,6 +100,9 @@ interface DesktopPlayer {
      * persists the settings either way.
      */
     fun setAudioLevelling(level: AudioLevelling?) {}
+
+    /** Tells the engine the current volume again: the volume boost (Settings) changed. Default no-op. */
+    fun reapplyVolume() {}
 
     /**
      * What NVIDIA RTX Video is doing for this player's video (see [RtxVideoChoice]).

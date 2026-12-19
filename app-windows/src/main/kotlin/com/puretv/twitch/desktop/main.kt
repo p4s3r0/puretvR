@@ -1,11 +1,6 @@
 package com.puretv.twitch.desktop
 
-import com.puretv.twitch.desktop.player.audioLevellingInUse
-import com.puretv.twitch.desktop.platform.NativePreload
-import com.puretv.twitch.desktop.platform.MacAppEvents
-import com.puretv.twitch.desktop.platform.LaunchArgs
-import com.puretv.twitch.desktop.platform.WindowChrome
-import com.puretv.twitch.desktop.platform.AppDirs
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -14,75 +9,96 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Tray
-import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.Notification
-import com.puretv.twitch.desktop.ui.MiniPlayerGeometry
-import com.puretv.twitch.desktop.ui.MiniRect
-import com.puretv.twitch.desktop.ui.MinimizeAction
-import com.puretv.twitch.desktop.ui.PopoutLayout
-import com.puretv.twitch.desktop.update.UpdateManager
-import com.puretv.twitch.desktop.update.UpdateState
-import java.awt.SystemTray
-import com.puretv.twitch.desktop.ui.WindowBoundsGate
-import java.awt.event.ComponentAdapter
-import java.awt.event.ComponentEvent
+import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.TrayState
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.isTraySupported
 import androidx.compose.ui.window.rememberWindowState
 import com.puretv.twitch.core.di.coreModule
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
+import com.puretv.twitch.core.link.OpenTargetResolver
 import com.puretv.twitch.core.notify.LiveFollowsMonitor
+import com.puretv.twitch.core.perf.TimingLog
 import com.puretv.twitch.desktop.data.DesktopSettingsStore
 import com.puretv.twitch.desktop.data.FollowStore
 import com.puretv.twitch.desktop.data.LiveNotifyFileStore
 import com.puretv.twitch.desktop.data.ViewerHistoryStore
 import com.puretv.twitch.desktop.data.WatchProgressStore
 import com.puretv.twitch.desktop.di.desktopModule
-import com.puretv.twitch.core.perf.TimingLog
 import com.puretv.twitch.desktop.notify.DesktopLiveNotifier
+import com.puretv.twitch.desktop.platform.AppDirs
+import com.puretv.twitch.desktop.platform.AppRestart
 import com.puretv.twitch.desktop.platform.Diagnostics
+import com.puretv.twitch.desktop.platform.HostOs
+import com.puretv.twitch.desktop.platform.LaunchArgs
+import com.puretv.twitch.desktop.platform.LaunchOpen
+import com.puretv.twitch.desktop.platform.LoginStartup
+import com.puretv.twitch.desktop.platform.MacAppEvents
+import com.puretv.twitch.desktop.platform.NativePreload
+import com.puretv.twitch.desktop.platform.RenderChoice
+import com.puretv.twitch.desktop.platform.RtxGpu
 import com.puretv.twitch.desktop.platform.SingleInstance
 import com.puretv.twitch.desktop.platform.TimingFileSink
+import com.puretv.twitch.desktop.platform.UiStallWatch
+import com.puretv.twitch.desktop.platform.WindowChrome
+import com.puretv.twitch.desktop.platform.WindowTransitions
 import com.puretv.twitch.desktop.platform.WindowsNative
-import com.puretv.twitch.desktop.platform.LoginStartup
-import com.puretv.twitch.desktop.player.LocalStreamProxy
 import com.puretv.twitch.desktop.player.DesktopPlayerProvider
+import com.puretv.twitch.desktop.player.LocalStreamProxy
+import com.puretv.twitch.desktop.player.RtxCrashSentinel
 import com.puretv.twitch.desktop.player.VlcEngines
 import com.puretv.twitch.desktop.player.VlcPlayer
-import com.puretv.twitch.desktop.platform.RtxGpu
-import com.puretv.twitch.desktop.platform.UiStallWatch
-import com.puretv.twitch.desktop.platform.AppRestart
-import androidx.compose.runtime.DisposableEffect
+import com.puretv.twitch.desktop.player.audioLevellingInUse
 import com.puretv.twitch.desktop.ui.App
 import com.puretv.twitch.desktop.ui.AppWindows
 import com.puretv.twitch.desktop.ui.CloseAction
+import com.puretv.twitch.desktop.ui.MainWindowPlacement
+import com.puretv.twitch.desktop.ui.MainWindowState
+import com.puretv.twitch.desktop.ui.MainWindowStore
+import com.puretv.twitch.desktop.ui.MiniPlayerGeometry
+import com.puretv.twitch.desktop.ui.MiniRect
+import com.puretv.twitch.desktop.ui.MinimizeAction
+import com.puretv.twitch.desktop.ui.MultiSession
+import com.puretv.twitch.desktop.ui.NavigationRequests
 import com.puretv.twitch.desktop.ui.PRIMARY_WINDOW_TITLE
+import com.puretv.twitch.desktop.ui.PopoutLayout
+import com.puretv.twitch.desktop.ui.PoppedStreamWindows
 import com.puretv.twitch.desktop.ui.SecondaryWindows
+import com.puretv.twitch.desktop.ui.UiLanguage
+import com.puretv.twitch.desktop.ui.WindowBoundsGate
 import com.puretv.twitch.desktop.ui.WindowDestination
 import com.puretv.twitch.desktop.ui.WindowRegistry
 import com.puretv.twitch.desktop.ui.openInNewWindow
-import com.puretv.twitch.desktop.ui.MultiSession
-import com.puretv.twitch.desktop.ui.NavigationRequests
-import com.puretv.twitch.desktop.ui.PoppedStreamWindows
+import com.puretv.twitch.desktop.ui.toWindowDestination
+import com.puretv.twitch.desktop.update.UpdateManager
+import com.puretv.twitch.desktop.update.UpdateState
 import io.ktor.client.HttpClient
 import java.awt.Frame
+import java.awt.SystemTray
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
 import java.io.File
 import javax.swing.SwingUtilities
+import kotlin.system.exitProcess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.system.exitProcess
 import org.koin.core.context.GlobalContext.startKoin
 import org.koin.dsl.koinApplication
 
@@ -112,14 +128,35 @@ fun main(args: Array<String>) {
     val navRequests = koinApp.koin.get<NavigationRequests>()
     // Also installs the registry that openInNewWindow() uses.
     val registry = koinApp.koin.get<WindowRegistry>()
-    guard.listenForActivation { request ->
+    // A second launch's request, parsed again here: only a valid login or a parsed Twitch
+    // link is acted on, anything else just brings the window forward.
+    fun onActivation(request: String) {
         val channel = LaunchArgs.channelFromRequest(request)
-        if (channel != null) navRequests.requestStream(channel) else navRequests.requestShow()
+        val link = if (channel == null) LaunchArgs.linkFromRequest(request) else null
+        when {
+            channel != null -> navRequests.requestStream(channel)
+            link != null -> navRequests.requestLink(link)
+            else -> navRequests.requestShow()
+        }
     }
+    guard.listenForActivation(::onActivation)
+    // macOS hands a clicked puretv:// link over as an event rather than an argument; it
+    // takes the same way as a second launch's link.
+    MacAppEvents.installLinkHandler { uri -> onActivation(LaunchArgs.request(arrayOf(uri))) }
     // `--channel <login>`: start on that stream (a launcher shortcut, a script, a smoke test).
-    LaunchArgs.channel(args)?.let { navRequests.requestStream(it) }
+    // A bare twitch.tv or puretv:// link: open what it points at once it is looked up.
+    when (val open = LaunchArgs.open(args)) {
+        is LaunchOpen.Stream -> navRequests.requestStream(open.login)
+        is LaunchOpen.Link -> navRequests.requestLink(open.link)
+        null -> Unit
+    }
 
     val settingsStore = koinApp.koin.get<DesktopSettingsStore>()
+    // Before any text is built: the tray, notices and first window all read it.
+    UiLanguage.install(settingsStore.settings.value.language)
+    // Before any Compose window exists: Skia reads its graphics backend when the first one is made.
+    val renderApiInForce = RenderChoice.applyAtStart(RenderChoice.parse(settingsStore.settings.value.desktopRenderApi))
+    if (renderApiInForce != null) TimingLog.log("app.render_api_forced", 0, renderApiInForce)
     val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // Keep the session fresh for the life of the process: refresh a near-expired
     // access token at startup (audit F2), then check again every minute, so a window
@@ -166,6 +203,21 @@ fun main(args: Array<String>) {
         }
     }
 
+    // The last session ended while VLC played through RTX Video and never got to stop it:
+    // most likely the GPU driver fault this guards against (see RtxCrashSentinel). Turn off
+    // what was in use before any player is built, and say so once.
+    val rtxNotice = RtxCrashSentinel.shared.takeLeftover()?.let { left ->
+        val now = settingsStore.settings.value
+        val srOff = left.superResolution && now.rtxSuperResolution
+        val hdrOff = left.hdr && now.rtxHdr
+        if (!srOff && !hdrOff) return@let null
+        settingsStore.updateSettings { it.copy(rtxSuperResolution = it.rtxSuperResolution && !srOff, rtxHdr = it.rtxHdr && !hdrOff) }
+        TimingLog.log("player.rtx_sentinel", 0, "sr_off=$srOff hdr_off=$hdrOff")
+        rtxOffNotice(srOff, hdrOff)
+    }
+    // Where the main window was left (see MainWindowState).
+    val mainWindowStore = MainWindowStore()
+
     val playerProvider = koinApp.koin.get<DesktopPlayerProvider>()
     // Lazy for the same reason as the monitor: the proxy needs the HTTP stack. It is
     // first touched once the window is up (its start below); every way to a stream
@@ -191,6 +243,15 @@ fun main(args: Array<String>) {
                 playerProvider.ifCreated { runCatching { it.setAudioLevelling(level) } }
             }
     }
+    // The volume boost applies at once to the main player (mpv only reads it when the
+    // volume is set). Other VLC players pick it up at their next audio check, a few seconds.
+    backgroundScope.launch {
+        settingsStore.settings
+            .map { it.audioBoostPercent }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect { playerProvider.ifCreated { runCatching { it.reapplyVolume() } } }
+    }
     Runtime.getRuntime().addShutdownHook(Thread {
         // The stores now persist off the UI thread via a conflated async writer; flush
         // any pending snapshot so a change made right before quitting is still durable.
@@ -200,10 +261,14 @@ fun main(args: Array<String>) {
         runCatching { koinApp.koin.get<ViewerHistoryStore>().flush() }
         // A lost write here would announce the same streams again on the next start.
         runCatching { koinApp.koin.get<LiveNotifyFileStore>().flush() }
+        runCatching { mainWindowStore.flush() }
         if (localStreamProxyLazy.isInitialized()) runCatching { runBlocking { localStreamProxy.stop() } }
         runCatching { playerProvider.releaseIfCreated() }
         runCatching { VlcPlayer.awaitAllReleased(3_000) }
         runCatching { vlcEngines.releaseIfBuilt() }
+        // A normal quit: whatever played through RTX Video was stopped, not cut off.
+        runCatching { RtxCrashSentinel.shared.clear() }
+        runCatching { TimingFileSink.drain(1_000) }
     })
 
     // Create icon once before the Compose application loop so it isn't
@@ -217,8 +282,23 @@ fun main(args: Array<String>) {
     val startHidden = LoginStartup.BACKGROUND_ARG in args && isTraySupported
 
     application {
-        val windowState: WindowState = rememberWindowState(width = 1280.dp, height = 720.dp)
+        // Opens as it was left: maximized the first time, then where and how the viewer left
+        // it. Size and place are applied while the window is still hidden, so a maximized
+        // start shows no smaller frame first, and un-maximizing returns to the saved size.
+        val launch = remember {
+            val primary = runCatching {
+                PopoutLayout.workArea(java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration)
+            }.getOrNull()
+            MainWindowPlacement.resolve(mainWindowStore.load(), PopoutLayout.screenWorkAreas(), primary, HostOs.current)
+        }
+        val windowState: WindowState = rememberWindowState(
+            placement = if (launch.maximized) WindowPlacement.Maximized else WindowPlacement.Floating,
+            position = WindowPosition(launch.bounds.x.dp, launch.bounds.y.dp),
+            size = DpSize(launch.bounds.width.dp, launch.bounds.height.dp),
+        )
         val settings by settingsStore.settings.collectAsState()
+        // A new choice in Settings applies to every window straight away.
+        LaunchedEffect(settings.language) { UiLanguage.apply(settings.language) }
         var windowVisible by remember { mutableStateOf(!startHidden) }
         var frontRequests by remember { mutableIntStateOf(0) }
 
@@ -274,7 +354,7 @@ fun main(args: Array<String>) {
                 // Windows 11 may keep the icon in the tray's overflow flyout, so say once where PureTV went.
                 if (!settings.trayNoticeShown) {
                     settingsStore.updateSettings { it.copy(trayNoticeShown = true) }
-                    trayState.sendNotification(Notification(WINDOW_TITLE, "PureTV is still running in the tray."))
+                    trayState.sendNotification(Notification(WINDOW_TITLE, tr(Str.TrayStillRunning)))
                 }
             }
         }
@@ -300,6 +380,21 @@ fun main(args: Array<String>) {
                 openInNewWindow(WindowDestination.Stream(login))
             }
         }
+        // A twitch.tv or puretv:// link: looked up (is the channel live, which video), then
+        // opened in the window used last, like a go-live toast. A video opens at the link's
+        // time with no resume offer. Nothing is opened for a link that leads nowhere.
+        LaunchedEffect(Unit) {
+            val resolver = OpenTargetResolver.from(koinApp.koin.get(), koinApp.koin.get(), koinApp.koin.get())
+            navRequests.openLink.collect { link ->
+                // The resolver catches its own lookup failures (an offline check that fails opens the channel).
+                val destination = resolver.resolve(link).toWindowDestination() ?: return@collect
+                repeat(50) {
+                    if (registry.navigate(destination)) return@collect
+                    delay(100)
+                }
+                openInNewWindow(destination)
+            }
+        }
         // A popped-out tile asked for the multi-stream grid (chat, add a channel, dock back).
         LaunchedEffect(Unit) {
             koinApp.koin.get<MultiSession>().openGrid.collect {
@@ -313,7 +408,10 @@ fun main(args: Array<String>) {
         if (isTraySupported) {
             // The icon is added to the system tray as Tray enters composition; this runs
             // right after, so a go-live toast that had nowhere to go yet appears now.
-            LaunchedEffect(Unit) { notifier.flushPending() }
+            LaunchedEffect(Unit) {
+                notifier.flushPending()
+                rtxNotice?.let { trayState.sendNotification(Notification(tr(Str.RtxTurnedOffTitle), it)) }
+            }
             Tray(
                 icon = trayIcon,
                 state = trayState,
@@ -324,15 +422,15 @@ fun main(args: Array<String>) {
                     if (login != null) navRequests.requestStream(login) else navRequests.requestShow()
                 },
                 menu = {
-                    Item("Open PureTV", onClick = { navRequests.requestShow() })
-                    Item("New window", onClick = { navRequests.requestShow(); openInNewWindow(WindowDestination.Home) })
+                    Item(tr(Str.TrayOpen), onClick = { navRequests.requestShow() })
+                    Item(tr(Str.TrayNewWindow), onClick = { navRequests.requestShow(); openInNewWindow(WindowDestination.Home) })
                     CheckboxItem(
-                        "Go-live alerts",
+                        tr(Str.TrayGoLiveAlerts),
                         checked = settings.liveNotifications,
                         onCheckedChange = { on -> settingsStore.updateSettings { it.copy(liveNotifications = on) } },
                     )
                     Separator()
-                    Item("Quit PureTV", onClick = quit)
+                    Item(tr(Str.TrayQuit), onClick = quit)
                 },
             )
         }
@@ -348,6 +446,54 @@ fun main(args: Array<String>) {
             remember(window) {
                 WindowChrome.styleNativeFrame(window)
                 WindowChrome.darkGround(window)
+                // Before the first show: a window that opens maximized must already have the
+                // frame Windows maximizes with, or it shows a frame-wide gap round it until
+                // the style change below catches up. The call after the show stays as a retry.
+                if (WindowChrome.customFrame() && windowVisible) {
+                    runCatching { if (!window.isDisplayable) window.addNotify() }
+                    WindowsNative.enableBorderlessSnap(window)
+                }
+            }
+            // Without a tray there is nowhere for a toast: the title bar says it instead.
+            LaunchedEffect(windowVisible) {
+                if (windowVisible && rtxNotice != null && !isTraySupported) registry.postNotice(tr(Str.RtxTurnedOffBanner))
+            }
+            DisposableEffect(window) {
+                var current = MainWindowState.of(launch.normal, launch.maximized)
+                mainWindowStore.remember(current)
+                val writeSoon = javax.swing.Timer(MAIN_WINDOW_SAVE_DELAY_MS) { mainWindowStore.save() }.apply { isRepeats = false }
+                fun record() {
+                    // Fullscreen and the mini player are not places: what was noted before them stays.
+                    if (WindowTransitions.takenOver(window)) return
+                    val state = window.extendedState
+                    if (state and Frame.ICONIFIED != 0) return
+                    val next = when {
+                        state and Frame.MAXIMIZED_BOTH == Frame.MAXIMIZED_BOTH -> current.copy(maximized = true)
+                        WindowBoundsGate.shouldSave(state, window.x, window.y) ->
+                            MainWindowState(window.x, window.y, window.width, window.height, maximized = false)
+                        else -> return
+                    }
+                    if (next == current) return
+                    current = next
+                    mainWindowStore.remember(next)
+                    writeSoon.restart()
+                }
+                val track = object : ComponentAdapter() {
+                    override fun componentMoved(e: ComponentEvent) = record()
+                    override fun componentResized(e: ComponentEvent) = record()
+                }
+                val states = java.awt.event.WindowStateListener { record() }
+                window.addComponentListener(track)
+                window.addWindowStateListener(states)
+                // The place a fullscreen or mini change settles back into is noted once it is there.
+                val stopWatching = WindowTransitions.onSettled { if (it === window) record() }
+                onDispose {
+                    window.removeComponentListener(track)
+                    window.removeWindowStateListener(states)
+                    stopWatching()
+                    writeSoon.stop()
+                    mainWindowStore.save()
+                }
             }
             DisposableEffect(window) {
                 AppWindows.add(window)
@@ -356,7 +502,7 @@ fun main(args: Array<String>) {
             DisposableEffect(window) {
                 // Parked (-32000) or iconified positions are ignored, so this is always a real spot.
                 fun note() {
-                    if (WindowBoundsGate.shouldSave(window.extendedState, window.x, window.y)) {
+                    if (WindowBoundsGate.shouldSave(window.extendedState, window.x, window.y) && !WindowTransitions.takenOver(window)) {
                         lastNormalPosition[0] = java.awt.Point(window.x, window.y)
                     }
                 }
@@ -461,6 +607,21 @@ fun main(args: Array<String>) {
 }
 
 private const val WINDOW_TITLE = PRIMARY_WINDOW_TITLE
+
+/** How long after the last move or resize the main window's place is written. */
+private const val MAIN_WINDOW_SAVE_DELAY_MS = 500
+
+/** The toast after the RTX Video sentinel turned something off (see main). */
+private fun rtxOffNotice(superResolution: Boolean, hdr: Boolean): String {
+    // Whole sentences per case: the pronouns and verb agreement differ by language.
+    return tr(
+        when {
+            superResolution && hdr -> Str.RtxOffBoth
+            superResolution -> Str.RtxOffSuperResolution
+            else -> Str.RtxOffHdr
+        },
+    )
+}
 
 /** Windows reports a minimized window at about -32000; anything at or below this is parked, not a place. */
 private const val PARKED_BELOW = -30_000

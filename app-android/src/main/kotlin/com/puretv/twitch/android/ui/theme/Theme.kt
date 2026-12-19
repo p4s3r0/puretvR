@@ -18,6 +18,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 
 /**
  * PureTV's Material 3 Expressive design system, phone edition.
@@ -94,13 +96,17 @@ data class PureTvAndroidColors(
  * dynamic colour derives a scheme from a wallpaper. [seed] is shown in Settings
  * so the derivation is visible rather than magic.
  */
-enum class ThemeVariant(val key: String, val displayName: String, val seed: String) {
-    VIOLET_DUSK("dark", "Dark", "#9146FF"),
-    VIOLET_LIGHT("light", "Light", "#6F2DEC"),
-    EMBER("ember", "Ember", "#B4501E"),
-    TEAL_DEEP("teal", "Teal Deep", "#0E6E63"),
-    AMOLED("amoled", "Pure Black", "#7C5CDB, true black"),
-    MIDNIGHT_FOREST("forest", "Midnight Forest", "#2E7D5B");
+enum class ThemeVariant(val key: String, private val nameKey: Str, private val seedHex: String, private val trueBlack: Boolean = false) {
+    VIOLET_DUSK("dark", Str.ThemeVioletDusk, "#9146FF"),
+    VIOLET_LIGHT("light", Str.ThemeVioletDusk, "#6F2DEC"),
+    EMBER("ember", Str.ThemeEmber, "#B4501E"),
+    TEAL_DEEP("teal", Str.ThemeTealDeep, "#0E6E63"),
+    AMOLED("amoled", Str.ThemePureBlack, "#7C5CDB", trueBlack = true),
+    MIDNIGHT_FOREST("forest", Str.ThemeMidnightForest, "#2E7D5B");
+
+    // Names read on each use so they follow the UI language.
+    val displayName: String get() = if (this == VIOLET_LIGHT) "Light" else tr(nameKey)
+    val seed: String get() = if (trueBlack) seedHex + ", " + tr(Str.ThemeTrueBlack) else seedHex
 
     companion object {
         /**
@@ -202,10 +208,12 @@ val themeColors: Map<ThemeVariant, PureTvAndroidColors> = mapOf(
 
 // ---- Shape -------------------------------------------------------------------
 
-enum class ShapeIntensity(val key: String, val displayName: String) {
-    CALM("calm", "Calm"),
-    EXPRESSIVE("expressive", "Expressive"),
-    MAXIMAL("maximal", "Maximal");
+enum class ShapeIntensity(val key: String, private val nameKey: Str) {
+    CALM("calm", Str.ShapeCalm),
+    EXPRESSIVE("expressive", Str.ShapeExpressive),
+    MAXIMAL("maximal", Str.ShapeMaximal);
+
+    val displayName: String get() = tr(nameKey)
 
     companion object {
         fun fromKey(key: String) = entries.firstOrNull { it.key == key } ?: EXPRESSIVE

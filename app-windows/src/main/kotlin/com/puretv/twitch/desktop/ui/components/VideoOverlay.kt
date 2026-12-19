@@ -3,7 +3,6 @@ package com.puretv.twitch.desktop.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -28,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,12 +36,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.ComposeDialog
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -51,12 +50,18 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.awt.ComposeDialog
 import androidx.compose.ui.window.DialogWindow
+import com.puretv.twitch.core.adblock.AdBlockStatus
+import com.puretv.twitch.core.adblock.AdPodTiming
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
+import com.puretv.twitch.desktop.platform.WindowTransitions
 import com.puretv.twitch.desktop.platform.WindowsNative
 import com.puretv.twitch.desktop.ui.theme.PureTvMotion
 import com.puretv.twitch.desktop.ui.theme.PureTvTheme
-import kotlinx.coroutines.delay
 import java.awt.Dialog
 import java.awt.GraphicsDevice
 import java.awt.GraphicsEnvironment
@@ -70,6 +75,8 @@ import java.awt.image.BufferedImage
 import javax.swing.RootPaneContainer
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Controls that float over the video, the way Twitch's do.
@@ -135,7 +142,12 @@ fun rememberScreenAnchor(window: Window?): ScreenAnchor {
             override fun componentShown(e: ComponentEvent) { anchor.windowMoves++ }
         }
         window.addComponentListener(listener)
-        onDispose { window.removeComponentListener(listener) }
+        // A fullscreen or mini change holds the overlay still until it settles: look again then.
+        val stopWatching = WindowTransitions.onSettled { if (it === window) anchor.windowMoves++ }
+        onDispose {
+            window.removeComponentListener(listener)
+            stopWatching()
+        }
     }
     return anchor
 }
@@ -146,16 +158,75 @@ fun Modifier.anchoredBy(anchor: ScreenAnchor): Modifier = onGloballyPositioned {
 /**
  * A see-through window over [anchor]'s box in [owner], hosting [content]. Shown while the
  * box is on screen. It never takes focus; mouse input over it goes to [content].
+ *
+ * [region] narrows it to part of the box (null hides it): the controls step aside for chat
+ * floating over the video, so the two windows never overlap.
  */
 @Composable
 fun VideoOverlayWindow(
     owner: Window,
     anchor: ScreenAnchor,
+    region: ((Rectangle) -> Rectangle?)? = null,
+    content: @Composable BoxScope.() -> Unit,
+) = AnchoredOverlayWindow(
+    owner = owner,
+    anchor = anchor,
+    region = region,
+    show = true,
+    focusable = false,
+    title = tr(Str.OverlayControlsTitle),
+    content = content,
+)
+
+/**
+ * Chat floating over the video: a see-through window over [region] of [anchor]'s box,
+ * shown while [show]. Unlike the controls it can take the keyboard, so the composer can be
+ * typed in, but it never takes it by itself: showing it, moving it or resizing it leaves
+ * the main window active until the viewer clicks into it.
+ */
+@Composable
+fun ChatOverlayWindow(
+    owner: Window,
+    anchor: ScreenAnchor,
+    show: Boolean,
+    region: (Rectangle) -> Rectangle?,
+    content: @Composable BoxScope.() -> Unit,
+) = AnchoredOverlayWindow(
+    owner = owner,
+    anchor = anchor,
+    region = region,
+    show = show,
+    focusable = true,
+    title = tr(Str.OverlayChatTitle),
+    content = content,
+)
+
+@Composable
+private fun AnchoredOverlayWindow(
+    owner: Window,
+    anchor: ScreenAnchor,
+    region: ((Rectangle) -> Rectangle?)?,
+    show: Boolean,
+    focusable: Boolean,
+    title: String,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val bounds = anchor.screenBounds(owner)
+    val latestRegion = rememberUpdatedState(region)
+    // Worked out from the anchor (and whatever the region reads) only when one of them
+    // changes: on every recomposition of the screen this read the window's place on
+    // screen, which takes AWT's tree lock on the UI thread.
+    val bounds = remember(anchor, owner) {
+        derivedStateOf {
+            val box = anchor.screenBounds(owner) ?: return@derivedStateOf null
+            val narrow = latestRegion.value
+            if (narrow == null) box else narrow(box)
+        }
+    }
+    val onScreen by remember(bounds) { derivedStateOf { bounds.value != null } }
+    // Set while the overlay is kept cloaked through a change of the window under it.
+    val heldCloaked = remember { BooleanArray(1) }
     DialogWindow(
-        visible = bounds != null,
+        visible = show && onScreen,
         onPreviewKeyEvent = { false },
         onKeyEvent = { false },
         create = {
@@ -163,26 +234,48 @@ fun VideoOverlayWindow(
                 isUndecorated = true
                 isTransparent = true
                 isResizable = false
-                // The player's keys stay with the main window, and clicking the bars
-                // must not pull activation away from it either.
-                focusableWindowState = false
+                // The controls never take the keyboard (the player's keys stay with the main
+                // window) and clicking them must not pull activation away from it either.
+                // Chat takes it when clicked into, never on its own.
+                focusableWindowState = focusable
                 isAutoRequestFocus = false
-                title = "PureTV player controls"
-                bounds?.let { setBounds(it) }
+                this.title = title
+                bounds.value?.let { setBounds(it) }
             }
         },
         dispose = { it.dispose() },
-        update = { dialog ->
-            val b = anchor.screenBounds(owner)
+        update = update@{ dialog ->
+            // Read first, every time: this block runs again when what it read changes, and
+            // the anchor's nudge when a change settles must reach it. The nudge is read
+            // directly: through the derived bounds alone it is lost whenever the box already
+            // had its final place before the change settled (equal bounds invalidate
+            // nothing), and the overlay would stay cloaked.
+            @Suppress("UNUSED_VARIABLE") val settled = anchor.windowMoves
+            val b = bounds.value
+            // While the window under it goes in or out of fullscreen (or the mini player),
+            // the video box passes through several sizes. Following each would resize this
+            // see-through window, and its GPU surface, as often: stay cloaked at the old
+            // size and take the final bounds once, when the change settles.
+            if (WindowTransitions.isMoving(owner)) {
+                if (dialog.isShowing && !heldCloaked[0]) {
+                    WindowsNative.holdCloaked(dialog)
+                    heldCloaked[0] = true
+                }
+                return@update
+            }
             if (b != null && dialog.bounds != b) {
                 // A resized see-through window shows its new area undrawn for a frame (a
                 // light strip along the video when leaving fullscreen): keep it off screen
                 // until Compose has drawn it at the new size. A plain move needs no cover.
-                if (dialog.isShowing && (dialog.width != b.width || dialog.height != b.height)) {
+                if (heldCloaked[0] || dialog.isShowing && (dialog.width != b.width || dialog.height != b.height)) {
                     WindowsNative.cloakBriefly(dialog)
                 }
                 dialog.bounds = b
+            } else if (heldCloaked[0]) {
+                // Back where it was: only the cloak has to come off.
+                WindowsNative.cloakBriefly(dialog)
             }
+            heldCloaked[0] = false
         },
     ) {
         Box(Modifier.fillMaxSize(), content = content)
@@ -200,10 +293,14 @@ private fun floatEnter(fromTop: Boolean): EnterTransition =
         if (PureTvMotion.reduced) EnterTransition.None
         else slideInVertically(tween(PureTvMotion.Medium, easing = PureTvMotion.Decelerate)) { (if (fromTop) -1 else 1) * it / 6 }
 
+// Leaving is quicker than arriving: bars that linger after the viewer looked away read as lag.
 private fun floatExit(fromTop: Boolean): ExitTransition =
-    fadeOut(tween(PureTvMotion.Slow, easing = PureTvMotion.Standard)) +
+    fadeOut(tween(FLOAT_EXIT_MS, easing = PureTvMotion.Standard)) +
         if (PureTvMotion.reduced) ExitTransition.None
-        else slideOutVertically(tween(PureTvMotion.Slow, easing = PureTvMotion.Accelerate)) { (if (fromTop) -1 else 1) * it / 8 }
+        else slideOutVertically(tween(FLOAT_EXIT_MS, easing = PureTvMotion.Accelerate)) { (if (fromTop) -1 else 1) * it / 8 }
+
+private const val FLOAT_EXIT_MS = 180
+
 
 /** How long playback must stall before the spinner shows: a blip never flashes one. */
 private const val BUFFERING_SPINNER_DELAY_MS = 450L
@@ -211,13 +308,15 @@ private const val BUFFERING_SPINNER_DELAY_MS = 450L
 /**
  * What the overlay window shows over the video.
  *
- * Always: a click on the picture plays or pauses (with a brief icon so the click reads),
- * a double click toggles fullscreen, and a spinner while playback is stalled.
+ * Always: a double click on the picture toggles fullscreen (a single click does nothing: the
+ * button plays and pauses), and a spinner while playback is stalled.
  * When [floating]: the top bar and the controls over soft scrims, shown while
  * [controlsVisible] and hidden with the pointer otherwise.
  *
  * [onActivity] runs on any pointer movement over the video; [onHold] reports the pointer
- * resting on the bars, which keeps them up.
+ * resting on the bars, which keeps them up. [onVideoPress] sees a click on the picture
+ * first and returns true when it dealt with it (leaving chat, closing a menu), so the
+ * click does not also count towards a double click.
  */
 @Composable
 fun BoxScope.PlayerOverlayContent(
@@ -227,19 +326,21 @@ fun BoxScope.PlayerOverlayContent(
     isPlaying: Boolean,
     onActivity: () -> Unit,
     onHold: (Boolean) -> Unit,
-    onTogglePlayPause: () -> Unit,
     onToggleFullscreen: () -> Unit,
+    onVideoPress: () -> Boolean = { false },
+    /** The ad blocker is holding the picture for a break nothing can fill: a card says so, with a countdown when the end is known. */
+    adBlockStatus: AdBlockStatus = AdBlockStatus.UNKNOWN,
+    adBreakEndsAtMs: Long? = null,
+    /** The mouse wheel over the video, one call per notch: true for up (louder). Null leaves the wheel alone. */
+    onWheel: ((up: Boolean) -> Unit)? = null,
     topBar: @Composable () -> Unit,
     notices: @Composable ColumnScope.() -> Unit,
     controls: @Composable () -> Unit,
 ) {
     val latestActivity by rememberUpdatedState(onActivity)
-    val latestToggle by rememberUpdatedState(onTogglePlayPause)
     val latestFullscreen by rememberUpdatedState(onToggleFullscreen)
-    // The icon that answers a click: which one is decided when the click lands.
-    var flashIcon by remember { mutableStateOf<ImageVector?>(null) }
-    var flashes by remember { mutableIntStateOf(0) }
-    val latestPlaying by rememberUpdatedState(isPlaying)
+    val latestVideoPress by rememberUpdatedState(onVideoPress)
+    val latestWheel by rememberUpdatedState(onWheel)
 
     // The picture itself: movement, clicks, double clicks.
     Box(
@@ -252,28 +353,54 @@ fun BoxScope.PlayerOverlayContent(
             .pointerHoverIcon(if (floating && !controlsVisible) BlankCursor else PointerIcon.Default)
             .pointerInput(Unit) {
                 awaitPointerEventScope {
+                    // A touchpad scrolls in small fractions: add them up to whole notches, so
+                    // one swipe is a few steps of volume rather than dozens.
+                    var wheel = 0f
                     while (true) {
                         val e = awaitPointerEvent(PointerEventPass.Initial)
                         if (e.type == PointerEventType.Move || e.type == PointerEventType.Enter) latestActivity()
+                        val onWheel = latestWheel
+                        if (e.type == PointerEventType.Scroll && onWheel != null) {
+                            wheel += e.changes.sumOf { it.scrollDelta.y.toDouble() }.toFloat()
+                            while (wheel <= -1f) { wheel += 1f; onWheel(true) }
+                            while (wheel >= 1f) { wheel -= 1f; onWheel(false) }
+                            e.changes.forEach { it.consume() }
+                        }
                     }
                 }
             }
             .pointerInput(Unit) {
+                // A click on the picture does nothing by itself: playing and pausing is the
+                // button's job (and Space's). It still closes an open menu or leaves the chat
+                // box ([onVideoPress]), and two clicks in a row go fullscreen.
+                var lastTapMs = Long.MIN_VALUE
                 detectTapGestures(
                     onTap = {
-                        flashIcon = if (latestPlaying) ExpressiveIcons.Pause else ExpressiveIcons.Play
-                        flashes++
-                        latestToggle()
+                        if (latestVideoPress()) {
+                            lastTapMs = Long.MIN_VALUE
+                            return@detectTapGestures
+                        }
+                        val now = System.currentTimeMillis()
+                        if (lastTapMs != Long.MIN_VALUE && now - lastTapMs <= viewConfiguration.doubleTapTimeoutMillis) {
+                            lastTapMs = Long.MIN_VALUE
+                            latestFullscreen()
+                        } else {
+                            lastTapMs = now
+                        }
                     },
-                    onDoubleTap = { latestFullscreen() },
                 )
             },
     )
 
-    ClickFlash(icon = flashIcon, trigger = flashes, modifier = Modifier.align(Alignment.Center))
+    AdBreakCard(held = adBlockStatus == AdBlockStatus.AD_BREAK_HELD, endsAtMs = adBreakEndsAtMs, modifier = Modifier.align(Alignment.Center))
     BufferingSpinner(buffering = buffering, modifier = Modifier.align(Alignment.Center))
 
-    if (!floating) return
+    if (!floating) {
+        // The playback menu, notices and the shortcuts list float over the picture in the
+        // normal window too: opening one never resizes the video.
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) { notices() }
+        return
+    }
 
     val barsHover = remember { MutableInteractionSource() }
     val hovered by barsHover.collectIsHoveredAsState()
@@ -318,34 +445,6 @@ fun BoxScope.PlayerOverlayContent(
     }
 }
 
-/** A play or pause glyph that swells and fades in the middle of the picture after a click. */
-@Composable
-private fun ClickFlash(icon: ImageVector?, trigger: Int, modifier: Modifier) {
-    if (icon == null || trigger == 0) return
-    val progress = remember { Animatable(1f) }
-    LaunchedEffect(trigger) {
-        progress.snapTo(0f)
-        progress.animateTo(1f, tween(520, easing = PureTvMotion.Decelerate))
-    }
-    val c = PureTvTheme.colors
-    Box(
-        modifier
-            .size(76.dp)
-            .graphicsLayer {
-                val p = progress.value
-                alpha = (1f - p) * 0.95f
-                val s = if (PureTvMotion.reduced) 1f else 0.85f + 0.35f * p
-                scaleX = s
-                scaleY = s
-            }
-            .clip(PureTvTheme.shapes.mdShape)
-            .background(Color.Black.copy(alpha = 0.55f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = null, tint = c.onSurface, modifier = Modifier.size(36.dp))
-    }
-}
-
 /** Twitch-style wait indicator, after a short grace period so a momentary stall shows nothing. */
 @Composable
 private fun BufferingSpinner(buffering: Boolean, modifier: Modifier) {
@@ -370,5 +469,43 @@ private fun BufferingSpinner(buffering: Boolean, modifier: Modifier) {
         ) {
             CircularProgressIndicator(color = PureTvTheme.colors.primary, strokeWidth = 3.dp, modifier = Modifier.size(34.dp))
         }
+    }
+}
+
+/**
+ * Over the video while the ad blocker holds the picture for an ad break that no clean session
+ * can fill: what is going on, and how long is left when the playlist says. Without it the
+ * picture just stops, which is what a viewer reads as a broken stream.
+ */
+@Composable
+private fun AdBreakCard(held: Boolean, endsAtMs: Long?, modifier: Modifier) {
+    if (!held) return
+    val c = PureTvTheme.colors
+    val now by produceState(System.currentTimeMillis(), endsAtMs) {
+        while (endsAtMs != null && value < endsAtMs) {
+            delay(1_000)
+            value = System.currentTimeMillis()
+        }
+    }
+    androidx.compose.foundation.layout.Column(
+        modifier
+            .clip(PureTvTheme.shapes.mdShape)
+            .background(Color.Black.copy(alpha = 0.72f))
+            .padding(horizontal = 24.dp, vertical = 18.dp)
+            .widthIn(max = 420.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+    ) {
+        androidx.compose.material3.Text(
+            AdPodTiming.heldLabel(endsAtMs, now),
+            style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+            color = c.onSurface,
+        )
+        androidx.compose.material3.Text(
+            tr(Str.AdBreakCardBody),
+            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+            color = c.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
     }
 }

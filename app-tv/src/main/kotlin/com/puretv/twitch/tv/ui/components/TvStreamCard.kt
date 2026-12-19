@@ -21,8 +21,11 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.core.model.GameInfo
 import com.puretv.twitch.core.model.StreamInfo
+import com.puretv.twitch.core.stream.dropsEnabled
 import com.puretv.twitch.tv.ui.theme.PureTvTvTheme
 import com.puretv.twitch.tv.ui.theme.PureTvTvType
 
@@ -86,6 +89,7 @@ fun TvStreamCard(stream: StreamInfo, onClick: () -> Unit, modifier: Modifier = M
             }
             Box(Modifier.fillMaxSize().background(c.cardScrim))
             TvLivePill(modifier = Modifier.align(Alignment.TopStart).padding(10.dp), height = 28.dp, pulse = false)
+            if (stream.dropsEnabled) TvDropsPill(Modifier.align(Alignment.TopEnd).padding(10.dp))
             TvLiveUptimeText(startedAt = stream.startedAt, modifier = Modifier.align(Alignment.BottomStart).padding(10.dp))
             Text(
                 text = formatTvViewerCount(stream.viewerCount.toLong()),
@@ -103,7 +107,7 @@ fun TvStreamCard(stream: StreamInfo, onClick: () -> Unit, modifier: Modifier = M
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = stream.gameName.ifBlank { "Live" },
+                text = stream.gameName.ifBlank { tr(Str.FilterLive) },
                 style = MaterialTheme.typography.bodyMedium,
                 color = c.primary,
                 maxLines = 1,

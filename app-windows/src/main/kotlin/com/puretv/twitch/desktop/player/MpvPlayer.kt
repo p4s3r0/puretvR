@@ -1,22 +1,29 @@
 package com.puretv.twitch.desktop.player
 
+import com.puretv.twitch.core.audio.AudioBoost
 import com.puretv.twitch.core.audio.AudioLevelling
 import com.puretv.twitch.core.audio.AudioNormalizerProfile
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.core.model.UpscalingMode
 import com.puretv.twitch.core.perf.TimingLog
+import com.puretv.twitch.core.vod.VodSpeed
 import com.puretv.twitch.desktop.data.DesktopSettingsStore
+import com.puretv.twitch.desktop.platform.VideoOutputChoice
 import com.puretv.twitch.desktop.platform.RtxGpu
 import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
+import java.awt.Component
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import javax.swing.SwingUtilities
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import java.awt.Component
-import java.io.File
-import java.util.concurrent.Executors
-import javax.swing.SwingUtilities
 
 /**
  * libmpv-backed [DesktopPlayer] (opt-in; VLC remains default).
@@ -68,7 +75,7 @@ class MpvPlayer(private val settingsStore: DesktopSettingsStore) : DesktopPlayer
     @Volatile private var ctx: Pointer? = null
 
     private val _status = MutableStateFlow(
-        if (!available) PlayerStatus(error = "mpv engine unavailable — switch back to VLC in Settings.")
+        if (!available) PlayerStatus(error = tr(Str.MpvUnavailable))
         else PlayerStatus(),
     )
     override val status: StateFlow<PlayerStatus> = _status.asStateFlow()
@@ -88,6 +95,8 @@ class MpvPlayer(private val settingsStore: DesktopSettingsStore) : DesktopPlayer
 
     @Volatile private var initialized = false
     @Volatile private var pendingUrl: String? = null
+    // Where [pendingUrl] starts (see playAt); 0 for the beginning.
+    @Volatile private var pendingStartMs = 0L
     @Volatile private var preMuteVolume = DEFAULT_VOLUME
 
     // Serializes ALL native access (attach / detach / transport / property reads)
@@ -178,7 +187,12 @@ class MpvPlayer(private val settingsStore: DesktopSettingsStore) : DesktopPlayer
     )
 
     /** Pre-`mpv_initialize` options, re-applied to every freshly-created context. */
+    /** What mpv is told for a slider at [volume]: the volume boost (Settings) multiplies it, up to 200. */
+    private fun engineVolume(volume: Int): Int = AudioBoost.engineVolume(volume, settingsStore.settings.value.audioBoostPercent)
+
     private fun applyPreInitOptions(l: MpvLibrary, c: Pointer) {
+        // mpv stops at 130 unless told otherwise; the boost goes to 200.
+        l.mpv_set_option_string(c, "volume-max", AudioBoost.MAX.toString())
         val mode = settingsStore.settings.value.upscalingMode
         // RTX Video starts fresh with every context. Read here, on the lifecycle
         // thread, because the first RtxGpu read can block briefly.
@@ -203,6 +217,10 @@ class MpvPlayer(private val settingsStore: DesktopSettingsStore) : DesktopPlayer
         if (rtxGpu) l.mpv_set_option_string(c, "gpu-api", "d3d11")
         l.mpv_set_option_string(c, "hwdec", rtxHwdec)
         l.mpv_set_option_string(c, "keep-open", "yes")
+        // "Compatible" video output (Settings > Compatibility): presentation overlay and capture software hook reliably.
+        for ((name, value) in VideoOutputChoice.parse(settingsStore.settings.value.desktopVideoOutput).mpvOptions()) {
+            l.mpv_set_option_string(c, name, value)
+        }
         l.mpv_set_option_string(c, "network-timeout", "10")
         mpvScalerPropsWithRtx(mode, shaderPaths, rtxSuperResolutionLocked()).forEach { (k, v) -> l.mpv_set_option_string(c, k, v) }
         // Audio normalizer: a fresh context per surface, so the filter is set here
@@ -267,7 +285,7 @@ class MpvPlayer(private val settingsStore: DesktopSettingsStore) : DesktopPlayer
                 // Assert the UI's volume as a pre-init option so mpv doesn't start at its
                 // own default (100) — this app has a documented "volume desync at startup"
                 // bug class; reading _status here captures any pre-init slider change.
-                l.mpv_set_option_string(c, "volume", _status.value.volume.toString())
+                l.mpv_set_option_string(c, "volume", engineVolume(_status.value.volume).toString())
                 val rc = l.mpv_initialize(c)
                 if (rc < 0) {
                     _status.update { it.copy(error = "mpv init failed: ${l.mpv_error_string(rc)}") }
@@ -287,7 +305,7 @@ class MpvPlayer(private val settingsStore: DesktopSettingsStore) : DesktopPlayer
                 val handle = EventLoopHandle()
                 loopHandle = handle
                 startEventLoop(l, c, handle)
-                pendingUrl?.let { doPlay(l, c, it) }
+                pendingUrl?.let { doPlay(l, c, it, pendingStartMs) }
             }
         }
     }
@@ -304,8 +322,8 @@ class MpvPlayer(private val settingsStore: DesktopSettingsStore) : DesktopPlayer
      * in-flight attach, so we never destroy a half-built context) and BLOCK the
      * caller on the result. That keeps the heavyweight work serialized off the EDT
      * for the create/initialize side while still guaranteeing release-before-
-     * destruction here; the EDT block is unavoidable and bounded by the GPU release
-     * (the same cost the inline version paid), not by any newly-introduced wait.
+     * destruction here; the EDT waits for the GPU release only (not the event-loop join
+     * after it), and never longer than [DETACH_WAIT_CAP_MS].
      *
      * Idempotent — safe to call repeatedly or when not attached.
      */
@@ -315,14 +333,22 @@ class MpvPlayer(private val settingsStore: DesktopSettingsStore) : DesktopPlayer
         // queued on the lifecycle thread early-outs instead of binding a context to a
         // Canvas about to be destroyed, and so a subsequent re-attach isn't NOOP'd.
         desiredCanvas = null
-        // Submit the teardown and WAIT for it: removeNotify must not return (peer
-        // destruction) until terminate_destroy has released the HWND. No timeout — a
-        // bounded wait that let removeNotify proceed early would re-introduce the
-        // HWND wedge; the inline version also blocked unboundedly here. The event-loop
-        // join inside [teardown] stays bounded by detachJoinTimeoutMs.
-        // Explicit Runnable so submit() doesn't hit the Runnable/Callable overload
-        // ambiguity; we only need the Future to await completion, not a result.
-        runCatching { lifecycleExecutor.submit(Runnable { teardown(l) }).get() }
+        // Submit the teardown and WAIT until terminate_destroy has released the HWND:
+        // removeNotify must not return (peer destruction) before that. The wait ends at
+        // the release itself, not after the event-loop join that follows it, which the
+        // UI thread used to sit through as well (up to detachJoinTimeoutMs). It is capped
+        // at [DETACH_WAIT_CAP_MS], far above a normal release (tens of ms), so ordering
+        // holds in every healthy case while a wedged driver can no longer hang the UI
+        // thread forever (audit D4).
+        val released = CountDownLatch(1)
+        val queued = runCatching {
+            lifecycleExecutor.execute {
+                try { teardown(l, released) } finally { released.countDown() }
+            }
+        }.isSuccess
+        if (queued && !runCatching { released.await(DETACH_WAIT_CAP_MS, TimeUnit.MILLISECONDS) }.getOrDefault(true)) {
+            System.err.println("mpv: surface release took over ${DETACH_WAIT_CAP_MS}ms; leaving it to finish in the background")
+        }
     }
 
     /**
@@ -331,7 +357,7 @@ class MpvPlayer(private val settingsStore: DesktopSettingsStore) : DesktopPlayer
      * on `ctx` concurrently with the destroy (a use-after-free). No-op when not
      * attached.
      */
-    private fun teardown(l: MpvLibrary) {
+    private fun teardown(l: MpvLibrary, released: CountDownLatch? = null) {
         var threadToJoin: Thread? = null
         synchronized(nativeLock) {
             val c = ctx ?: return
@@ -359,6 +385,8 @@ class MpvPlayer(private val settingsStore: DesktopSettingsStore) : DesktopPlayer
             _status.update { it.copy(isPlaying = false, isBuffering = false, isReady = false) }
             _rtxStatus.value = mpvRtxStatus(rtxChoice, "", MpvRtxObserved(), MpvRtxHealth(), settled = false)
         }
+        // The HWND is released: the canvas may die now, while the loop winds down.
+        released?.countDown()
         // Join OUTSIDE the lock: the loop may grab the lock for a final stopped
         // recheck, so joining while holding it would deadlock. The stopped flag
         // guarantees the joined thread never touches the freed handle again.
@@ -409,7 +437,7 @@ class MpvPlayer(private val settingsStore: DesktopSettingsStore) : DesktopPlayer
                         }
                     }
                     MpvConst.MPV_EVENT_END_FILE ->
-                        if (evPtr.getInt(4) != 0) _status.update { it.copy(error = "Playback error", isPlaying = false, isBuffering = false) }
+                        if (evPtr.getInt(4) != 0) _status.update { it.copy(error = tr(Str.PlaybackError), isPlaying = false, isBuffering = false) }
                     MpvConst.MPV_EVENT_PROPERTY_CHANGE -> synchronized(nativeLock) {
                         // Re-check under the lock: a detach may have freed c while we
                         // were dispatching this event outside the lock.
@@ -445,10 +473,29 @@ class MpvPlayer(private val settingsStore: DesktopSettingsStore) : DesktopPlayer
         }
     }
 
-    private fun doPlay(l: MpvLibrary, c: Pointer, url: String) {
+    private fun doPlay(l: MpvLibrary, c: Pointer, url: String, startMs: Long = 0) {
         _status.update { it.copy(isBuffering = true, error = null) }
+        // The start option outlives a file too, so every load sets it (none for the beginning).
+        // An option rather than loadfile's per-file options, whose argument position moved
+        // between mpv versions.
+        runCatching { l.mpv_set_property_string(c, "start", VodPlayback.mpvStart(startMs)) }
+        // mpv's speed outlives a file, so set it with every load (1x for a new play).
+        applySpeed(l, c)
         runCatching { l.mpv_command(c, arrayOf("loadfile", url, null)) }
             .onFailure { e -> _status.update { it.copy(error = "Play failed: ${e.message}", isBuffering = false) } }
+    }
+
+    // The speed the viewer picked for this video; every new play goes back to 1x.
+    @Volatile private var speed = VodSpeed.NORMAL
+
+    override fun setSpeed(speed: Float) {
+        this.speed = VodSpeed.coerce(speed)
+        withCtx { l, c -> applySpeed(l, c) }
+    }
+
+    // mpv keeps the pitch at any speed (its scaletempo filter is on by default).
+    private fun applySpeed(l: MpvLibrary, c: Pointer) {
+        runCatching { l.mpv_set_property_string(c, "speed", speed.toString()) }
     }
 
     // Transport — `ctx != null` ⇔ attached & initialized; withCtx no-ops when not
@@ -460,12 +507,44 @@ class MpvPlayer(private val settingsStore: DesktopSettingsStore) : DesktopPlayer
     // has turned Twitch's prefetch hints into segments, so that end is nearer live.
     override fun play(streamUrl: String, lowLatency: Boolean) {
         pendingUrl = streamUrl
+        pendingStartMs = 0
+        pausedAtMs = null
+        speed = VodSpeed.NORMAL
         withCtx { l, c -> doPlay(l, c, streamUrl) } // else attachToPanel drains pendingUrl
     }
 
-    override fun pause() = withCtx { l, c -> runCatching { l.mpv_set_property_string(c, "pause", "yes") }; Unit }
+    override fun playAt(streamUrl: String, startMs: Long) {
+        pendingUrl = streamUrl
+        pendingStartMs = startMs.coerceAtLeast(0)
+        pausedAtMs = null
+        speed = VodSpeed.NORMAL
+        withCtx { l, c -> doPlay(l, c, streamUrl, pendingStartMs) }
+    }
 
-    override fun resume() = withCtx { l, c -> runCatching { l.mpv_set_property_string(c, "pause", "no") }; Unit }
+    // When the current pause began (null while playing): a long pause on a live stream
+    // resumes at the live edge, not where the window has moved on from (see LiveResume).
+    @Volatile private var pausedAtMs: Long? = null
+
+    override fun pause() {
+        pausedAtMs = System.currentTimeMillis()
+        withCtx { l, c -> runCatching { l.mpv_set_property_string(c, "pause", "yes") }; Unit }
+    }
+
+    override fun resume() {
+        val url = pendingUrl
+        val live = pendingStartMs == 0L && LocalStreamProxy.channelOfStreamUrl(url) != null
+        val restart = LiveResume.restartAtLiveEdge(live, pausedAtMs, System.currentTimeMillis())
+        pausedAtMs = null
+        withCtx { l, c ->
+            runCatching { l.mpv_set_property_string(c, "pause", "no") }
+            // Load the stream again: mpv starts it near the end of the playlist, at live.
+            if (restart && url != null) {
+                LocalStreamProxy.playerLeaving(url)
+                doPlay(l, c, url)
+            }
+            Unit
+        }
+    }
 
     override fun togglePlayPause() { if (_status.value.isPlaying) pause() else resume() }
 
@@ -483,14 +562,19 @@ class MpvPlayer(private val settingsStore: DesktopSettingsStore) : DesktopPlayer
         val next = applyVolumeChange(VolumeState(_status.value.volume, _status.value.isMuted, preMuteVolume), volume)
         preMuteVolume = next.preMute
         _status.update { it.copy(volume = next.volume, isMuted = next.isMuted) }  // publish UI first (no lag)
-        withCtx { l, c -> runCatching { l.mpv_set_property_string(c, "volume", next.volume.toString()) }; Unit }
+        withCtx { l, c -> runCatching { l.mpv_set_property_string(c, "volume", engineVolume(next.volume).toString()) }; Unit }
+    }
+
+    override fun reapplyVolume() {
+        val s = _status.value
+        withCtx { l, c -> runCatching { l.mpv_set_property_string(c, "volume", engineVolume(s.volume).toString()) }; Unit }
     }
 
     override fun toggleMute() {
         val next = applyMuteToggle(VolumeState(_status.value.volume, _status.value.isMuted, preMuteVolume))
         preMuteVolume = next.preMute
         _status.update { it.copy(volume = next.volume, isMuted = next.isMuted) }
-        withCtx { l, c -> runCatching { l.mpv_set_property_string(c, "volume", next.volume.toString()) }; Unit }
+        withCtx { l, c -> runCatching { l.mpv_set_property_string(c, "volume", engineVolume(next.volume).toString()) }; Unit }
     }
 
     /**
@@ -750,6 +834,9 @@ class MpvPlayer(private val settingsStore: DesktopSettingsStore) : DesktopPlayer
     }
 
     private companion object {
+        // The most the UI thread waits for the surface release on detach (see detachFromPanel).
+        const val DETACH_WAIT_CAP_MS = 2_000L
+
         // reply_userdata for the RTX properties (the transport ones use 0).
         const val RTX_USERDATA = 1L
 

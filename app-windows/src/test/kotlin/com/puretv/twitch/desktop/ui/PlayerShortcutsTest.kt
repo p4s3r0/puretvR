@@ -1,5 +1,6 @@
 package com.puretv.twitch.desktop.ui
 
+import kotlin.test.assertFalse
 import java.awt.event.KeyEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -12,10 +13,47 @@ class PlayerShortcutsTest {
 
     @Test fun existingShortcutsStillWork() {
         assertEquals(ShortcutAction.ToggleFullscreen, action(KeyEvent.VK_F))
+        assertEquals(ShortcutAction.ToggleFullscreen, action(KeyEvent.VK_F11))
         assertEquals(ShortcutAction.ToggleTheater, action(KeyEvent.VK_T))
         assertEquals(ShortcutAction.ToggleChat, action(KeyEvent.VK_C))
         assertEquals(ShortcutAction.TogglePlayPause, action(KeyEvent.VK_SPACE))
         assertEquals(ShortcutAction.ToggleStats, action(KeyEvent.VK_F3))
+    }
+
+    private fun vod(code: Int, char: Char, ctrlOrAlt: Boolean = false, text: Boolean = false, repeat: Boolean = false) =
+        PlayerShortcuts.actionFor(code, char, ctrlOrAlt, immersive = false, textInputFocused = text, isRepeat = repeat, vod = true)
+
+    @Test fun lessAndGreaterStepTheSpeedOnlyInTheVodPlayer() {
+        assertEquals(ShortcutAction.SpeedDown, vod(KeyEvent.VK_COMMA, '<'))
+        assertEquals(ShortcutAction.SpeedUp, vod(KeyEvent.VK_PERIOD, '>'))
+        // A layout with its own < key, and the dedicated key codes.
+        assertEquals(ShortcutAction.SpeedDown, vod(KeyEvent.VK_LESS, KeyEvent.CHAR_UNDEFINED))
+        assertEquals(ShortcutAction.SpeedUp, vod(KeyEvent.VK_GREATER, KeyEvent.CHAR_UNDEFINED))
+        // The live player never changes speed.
+        assertNull(action(KeyEvent.VK_COMMA, '<'))
+        assertNull(action(KeyEvent.VK_PERIOD, '>'))
+        // Plain , and . are not speed keys.
+        assertNull(vod(KeyEvent.VK_COMMA, ','))
+        assertNull(vod(KeyEvent.VK_PERIOD, '.'))
+    }
+
+    @Test fun speedKeysStandDownWhileTypingWithModifiersOrHeld() {
+        assertNull(vod(KeyEvent.VK_COMMA, '<', text = true))
+        assertNull(vod(KeyEvent.VK_PERIOD, '>', ctrlOrAlt = true))
+        assertNull(vod(KeyEvent.VK_PERIOD, '>', repeat = true))
+    }
+
+    @Test fun speedStepsThroughTheOfferedSpeedsAndStopsAtTheEnds() {
+        assertEquals(1.25f, PlayerShortcuts.steppedSpeed(1f, up = true))
+        assertEquals(0.75f, PlayerShortcuts.steppedSpeed(1f, up = false))
+        assertEquals(2f, PlayerShortcuts.steppedSpeed(2f, up = true))
+        assertEquals(0.5f, PlayerShortcuts.steppedSpeed(0.5f, up = false))
+        // An odd stored value steps from the nearest offered one.
+        assertEquals(1.75f, PlayerShortcuts.steppedSpeed(1.6f, up = true))
+    }
+
+    @Test fun theSheetListsTheSpeedKeys() {
+        assertTrue(PlayerShortcuts.help.any { it.keys == "< / >" && "faster" in it.what })
     }
 
     @Test fun escapeOnlyActsWhenThereIsSomethingToLeave() {
@@ -125,6 +163,38 @@ class PlayerShortcutsTest {
 
     @Test fun theSheetListsTheMiniPlayerKey() {
         assertTrue(PlayerShortcuts.help.any { it.keys == "I" })
+    }
+
+    @Test fun f11IsFullscreenTooAndNeverRepeats() {
+        assertTrue(PlayerShortcuts.help.any { "F11" in it.keys && it.what == "Fullscreen" })
+        assertNull(PlayerShortcuts.actionFor(KeyEvent.VK_F11, KeyEvent.CHAR_UNDEFINED, ctrlOrAlt = false, immersive = true, isRepeat = true))
+        assertNull(PlayerShortcuts.actionFor(KeyEvent.VK_F, 'f', ctrlOrAlt = false, immersive = false, isRepeat = true))
+    }
+
+    @Test fun oMovesChatOverTheVideoOrBesideItButNotInTheMiniPlayer() {
+        assertEquals(ShortcutAction.ToggleChatPlacement, action(KeyEvent.VK_O))
+        assertFalse(PlayerShortcuts.worksInMini(ShortcutAction.ToggleChatPlacement))
+        assertTrue(PlayerShortcuts.help.any { it.keys == "O" && "chat" in it.what.lowercase() })
+    }
+
+    @Test fun escapeClosesThePlaybackMenuBeforeLeavingFullscreen() {
+        fun esc(immersive: Boolean, help: Boolean, menu: Boolean) =
+            PlayerShortcuts.actionFor(KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED, ctrlOrAlt = false, immersive = immersive, helpOpen = help, menuOpen = menu)
+        assertEquals(ShortcutAction.CloseMenu, esc(immersive = true, help = false, menu = true))
+        assertEquals(ShortcutAction.CloseMenu, esc(immersive = false, help = false, menu = true))
+        // The shortcuts list is on top of the menu, so it goes first.
+        assertEquals(ShortcutAction.ToggleHelp, esc(immersive = true, help = true, menu = true))
+        assertEquals(ShortcutAction.ExitImmersive, esc(immersive = true, help = false, menu = false))
+    }
+
+    @Test fun everyKeyATooltipNamesIsInTheSheet() {
+        val keys = PlayerShortcuts.help.flatMap { row -> row.keys.split(" or ", " / ").map { it.trim() } }.toSet()
+        for (action in ShortcutAction.entries) {
+            val key = PlayerShortcuts.keyFor(action) ?: continue
+            assertTrue(key in keys, "$action names $key, which the shortcuts list does not have")
+        }
+        assertEquals("Theater mode (T)", PlayerShortcuts.tooltip("Theater mode", ShortcutAction.ToggleTheater))
+        assertEquals("Quality", PlayerShortcuts.tooltip("Quality", null))
     }
 
     @Test fun everyActionHasARowInTheSheet() {

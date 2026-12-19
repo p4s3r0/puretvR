@@ -45,6 +45,9 @@ class AdBlockEngine(
     private val httpClient: HttpClient,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default),
 ) {
+    /** What the blocker has done since the app started: counts for "Report a problem". */
+    val stats = AdBlockStats()
+
     private val _status = MutableStateFlow(AdBlockStatus.UNKNOWN)
     val status: StateFlow<AdBlockStatus> = _status.asStateFlow()
 
@@ -64,6 +67,7 @@ class AdBlockEngine(
     fun forgetChannel(channel: String) {
         val key = channel.lowercase()
         channelStatuses.update { if (key in it) it - key else it }
+        channelBreakEnds.update { if (key in it) it - key else it }
         // A tile that was just closed can still have a playlist refresh in flight. Its
         // late report must not touch the pill of whatever is watched next, so the
         // channel stays muted until something starts it again ([claimChannel]).
@@ -81,6 +85,11 @@ class AdBlockEngine(
 
     private fun publish(status: AdBlockStatus, channel: String?) {
         if (!channel.isNullOrBlank() && channel.lowercase() in released.value) return
+        // A countdown belongs to a held break only.
+        if (status != AdBlockStatus.AD_BREAK_HELD) {
+            _breakEndsAt.value = null
+            if (!channel.isNullOrBlank()) channel.lowercase().let { key -> channelBreakEnds.update { if (key in it) it - key else it } }
+        }
         _status.value = status
         if (channel.isNullOrBlank()) return
         val key = channel.lowercase()
@@ -190,8 +199,60 @@ class AdBlockEngine(
      * ~2 seconds). Cheap, synchronous, no network — pure text filtering so it
      * can run on the player's polling thread without adding latency.
      */
-    fun filterPlaylist(playlistContent: String): FilteredPlaylist {
-        val filtered = rewriter.filter(playlistContent)
+    fun filterPlaylist(playlistContent: String): FilteredPlaylist = strip(playlistContent).filtered
+
+    /**
+     * How much of [playlist]'s window is ad, segment by segment: CLEAN when no
+     * segment is, FULL when every one is (an all-ad pre-roll window, where
+     * stripping leaves nothing to play), PARTIAL otherwise.
+     */
+    fun classify(playlist: String): AdVerdict {
+        if (!AdMarkers.containsAds(playlist)) return AdVerdict.CLEAN
+        val ads = strip(playlist).adSegments
+        return when {
+            ads.isNotEmpty() && ads.all { it } -> AdVerdict.FULL
+            ads.any { it } -> AdVerdict.PARTIAL
+            else -> AdVerdict.CLEAN
+        }
+    }
+
+    /**
+     * Whether each listed segment of [playlist] is an ad, in order: the same
+     * decision [filterPlaylist] strips by. All false when the window has no ad.
+     */
+    fun adSegmentFlags(playlist: String): List<Boolean> =
+        if (!AdMarkers.containsAds(playlist)) List(MediaPlaylistCleaner.segmentCount(playlist)) { false }
+        else strip(playlist).adSegments
+
+    private class Stripped(val filtered: FilteredPlaylist, val adSegments: List<Boolean>)
+
+    /**
+     * Decides each segment, then strips the ad ones. A segment's `#EXTINF` title
+     * decides it when it has one (Twitch titles content `live` and ads anything
+     * else); an untitled segment goes by the markers, through the DATERANGE and
+     * duration bookkeeping in [ManifestRewriter.filter]. Titles catch the pods the
+     * markers miss (a DATERANGE that scrolled out, or never came) and stop a
+     * miscounted pod duration from eating content. When both agree, the marker
+     * pass's output is used as is.
+     */
+    private fun strip(playlist: String): Stripped {
+        val removedByMarkers = HashSet<Int>()
+        val markerPass = markerFilter(playlist, removedByMarkers)
+        val titles = AdMarkers.segmentTitles(playlist)
+        val isAd = titles.mapIndexed { index, title ->
+            when (title) {
+                AdMarkers.Title.AD -> true
+                AdMarkers.Title.CONTENT -> false
+                AdMarkers.Title.UNKNOWN -> index in removedByMarkers
+            }
+        }
+        val agrees = isAd.indices.all { isAd[it] == (it in removedByMarkers) }
+        val filtered = if (agrees) markerPass else rewriter.stripSegments(playlist, isAd)
+        return Stripped(filtered, isAd)
+    }
+
+    private fun markerFilter(playlistContent: String, removed: MutableSet<Int>): FilteredPlaylist {
+        val filtered = rewriter.filter(playlistContent, assumeStartInAdBreak = false, removedIndexes = removed)
         // Fail-safe (audit AD-1, Rule #5 "a stream playing with ads is a failure
         // state"): the normal pass starts in content, so a pod whose OPENING marker
         // has scrolled out of the live window leaks its leading (mid-pod) segments
@@ -203,10 +264,13 @@ class AdBlockEngine(
         //       return-to-content discontinuity — `adSegmentsRemoved == 0` alone
         //       misses this, so the leading tail leaked. Preferring a brief
         //       over-strip to a played ad is exactly Rule #5.
-        if (AdMarkers.containsAds(playlistContent) &&
+        // Markers only: a title-only pod is decided per segment in [strip], and
+        // assuming a mid-pod start there would eat the content ahead of it.
+        if (AdMarkers.hasMarkers(playlistContent) &&
             (filtered.adSegmentsRemoved == 0 || startsWithUnmarkedAdTail(playlistContent))
         ) {
-            return rewriter.filter(playlistContent, assumeStartInAdBreak = true)
+            removed.clear()
+            return rewriter.filter(playlistContent, assumeStartInAdBreak = true, removedIndexes = removed)
         }
         return filtered
     }
@@ -227,7 +291,7 @@ class AdBlockEngine(
             val line = raw.trim()
             when {
                 line.isEmpty() -> {}
-                line.startsWith("#EXT-X-DATERANGE") && line.contains(AdMarkers.SIGNIFIER, ignoreCase = true) ->
+                AdMarkers.isAdDateRange(line) ->
                     return sawLeadingSegment && sawBareDiscontinuity
                 line.startsWith("#EXT-X-CUE-OUT") ->
                     return sawLeadingSegment && sawBareDiscontinuity
@@ -260,6 +324,44 @@ class AdBlockEngine(
     }
 
     /**
+     * The whole window is ad and no clean backup exists, so the player has nothing
+     * to show and the refresh is being held. The pill says so rather than staying
+     * "skipping" (or worse, "blocked") over a picture that is not moving. [endsAtMs]
+     * is when the break should be over (wall clock, see [AdPodTiming]), for a countdown;
+     * null when the playlist did not say.
+     */
+    fun reportAdBreakHeld(channel: String? = null, endsAtMs: Long? = null) {
+        if (!channel.isNullOrBlank() && channel.lowercase() in released.value) return
+        _breakEndsAt.value = endsAtMs
+        if (!channel.isNullOrBlank()) {
+            val key = channel.lowercase()
+            channelBreakEnds.update { known ->
+                val next = if (endsAtMs == null) known - key else known + (key to endsAtMs)
+                if (next.size > MAX_CHANNEL_STATUSES) next - next.keys.first() else next
+            }
+        }
+        publish(AdBlockStatus.AD_BREAK_HELD, channel)
+    }
+
+    private val _breakEndsAt = MutableStateFlow<Long?>(null)
+
+    /** While a break is held: when it should be over (wall clock), or null. Cleared by any other status. */
+    val breakEndsAt: StateFlow<Long?> = _breakEndsAt.asStateFlow()
+
+    private val channelBreakEnds = MutableStateFlow<Map<String, Long>>(emptyMap())
+
+    /** [breakEndsAt] for one channel, for multi-stream's per-tile pills. */
+    fun breakEndsAtFor(channel: String): Flow<Long?> {
+        val key = channel.lowercase()
+        return channelBreakEnds.map { it[key] }.distinctUntilChanged()
+    }
+
+    /** A held break ended with content to play, with the ad segments cut out of it. */
+    fun reportSkippingAds(channel: String? = null) {
+        publish(AdBlockStatus.AD_FILTERED, channel)
+    }
+
+    /**
      * Called by the transport layer (e.g. `LocalStreamProxy`) when stream
      * resolution fails BEFORE [resolveCleanStream] can run — typically the GQL
      * playback-token mint threw (a banned/renamed channel, or Twitch changing
@@ -286,13 +388,11 @@ class AdBlockEngine(
     private suspend fun fetchViaProxy(playlistUrl: String): String? = withContext(Dispatchers.IO) {
         val endpoint = config.customProxyEndpoint?.takeIf { it.isNotBlank() } ?: config.proxyEndpoint
         val encoded = playlistUrl.encodeToByteArray().encodeBase64()
-        val body = try {
+        val body = attempt {
             httpClient.get("$endpoint/$encoded") {
                 header("X-Donate-To", "https://ttv.lol/donate")
             }.bodyAsText()
-        } catch (e: Exception) {
-            return@withContext null
-        }
+        } ?: return@withContext null
         // Public proxies (ttv.lol etc.) sometimes return Cloudflare challenge
         // pages, 503 HTML, or maintenance pages with a 200 status — VLC then
         // tries to parse HTML as HLS and shows a silent black pane forever.
@@ -303,11 +403,7 @@ class AdBlockEngine(
     }
 
     private suspend fun fetchRaw(url: String): String? = withContext(Dispatchers.IO) {
-        try {
-            httpClient.get(url).bodyAsText()
-        } catch (e: Exception) {
-            null
-        }
+        attempt { httpClient.get(url).bodyAsText() }
     }
 
     private fun passthrough(url: String, strategy: AdBlockStrategyResult): CleanStreamResult.Success =
@@ -351,6 +447,9 @@ enum class AdBlockStatus {
     UNKNOWN,
     AD_BLOCKED,
     AD_FILTERED,
+
+    /** An all-ad window with no clean backup: the picture waits for the break to end. */
+    AD_BREAK_HELD,
     AD_BLOCK_OFF,
     DISABLED,
 }

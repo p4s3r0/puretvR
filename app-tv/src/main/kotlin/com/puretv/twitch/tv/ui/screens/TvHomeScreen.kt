@@ -1,6 +1,5 @@
 package com.puretv.twitch.tv.ui.screens
 
-import com.puretv.twitch.tv.ui.theme.TvShelfScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,16 +27,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -46,14 +45,16 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
+import com.puretv.twitch.core.i18n.trn
 import com.puretv.twitch.core.model.StreamInfo
 import com.puretv.twitch.core.playback.ContinueItem
 import com.puretv.twitch.core.playback.FlipOrigin
 import com.puretv.twitch.core.vod.WatchProgress
-import com.puretv.twitch.tv.ui.VodLaunch
-import com.puretv.twitch.tv.ui.components.TvRecentChannelCard
-import com.puretv.twitch.tv.ui.components.TvVodResumeCard
+import com.puretv.twitch.tv.player.TvPlayer
 import com.puretv.twitch.tv.ui.HomeViewModel
+import com.puretv.twitch.tv.ui.VodLaunch
 import com.puretv.twitch.tv.ui.components.ExpressiveIcons
 import com.puretv.twitch.tv.ui.components.TvButtonSize
 import com.puretv.twitch.tv.ui.components.TvButtonStyle
@@ -61,17 +62,23 @@ import com.puretv.twitch.tv.ui.components.TvExpressiveButton
 import com.puretv.twitch.tv.ui.components.TvLivePill
 import com.puretv.twitch.tv.ui.components.TvNavDestination
 import com.puretv.twitch.tv.ui.components.TvNavDrawer
+import com.puretv.twitch.tv.ui.components.TvPanel
+import com.puretv.twitch.tv.ui.components.TvRecentChannelCard
 import com.puretv.twitch.tv.ui.components.TvSectionHeading
 import com.puretv.twitch.tv.ui.components.TvShieldPill
 import com.puretv.twitch.tv.ui.components.TvStreamCard
+import com.puretv.twitch.tv.ui.components.TvVodResumeCard
 import com.puretv.twitch.tv.ui.components.formatTvViewerCount
-import com.puretv.twitch.tv.ui.components.TvPanel
 import com.puretv.twitch.tv.ui.theme.PureTvTvTheme
 import com.puretv.twitch.tv.ui.theme.PureTvTvType
+import com.puretv.twitch.tv.ui.theme.TvShelfScroll
 import com.puretv.twitch.tv.update.TvUpdateManager
 import com.puretv.twitch.tv.update.TvUpdateState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.getKoin
 import org.koin.compose.koinInject
 
 /**
@@ -102,12 +109,14 @@ fun TvHomeScreen(
     onOpenBrowse: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenHistory: () -> Unit,
     onOpenLogin: () -> Unit,
     viewModel: HomeViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
     val updateManager = koinInject<TvUpdateManager>()
     val updateState by updateManager.state.collectAsState()
+    PrewarmTvPlayer()
     val c = PureTvTvTheme.colors
     val drawerFocusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -162,6 +171,7 @@ fun TvHomeScreen(
                     TvNavDestination.FOLLOWING -> onOpenFollowing()
                     TvNavDestination.BROWSE -> onOpenBrowse()
                     TvNavDestination.SEARCH -> onOpenSearch()
+                    TvNavDestination.HISTORY -> onOpenHistory()
                     TvNavDestination.SETTINGS -> onOpenSettings()
                     TvNavDestination.ACCOUNT -> if (state.isLoggedIn) onOpenSettings() else onOpenLogin()
                 }
@@ -238,14 +248,14 @@ fun TvHomeScreen(
 
             if (state.followedLive.isNotEmpty()) {
                 ContentRow(
-                    title = "Following · Live now",
+                    title = tr(Str.NavFollowing) + " · " + tr(Str.LiveNow),
                     streams = state.followedLive,
                     firstCardFocusRequester = if (hero == null) firstCardFocusRequester else null,
                     onOpenStream = { openFrom(state.followedLive, it) },
                 )
             }
             ContentRow(
-                title = "Live Channels",
+                title = tr(Str.LiveChannels),
                 streams = state.topStreams,
                 firstCardFocusRequester = if (hero == null && state.followedLive.isEmpty()) firstCardFocusRequester else null,
                 onOpenStream = { openFrom(state.topStreams, it) },
@@ -267,13 +277,13 @@ fun TvHomeScreen(
                 TvPanel(modifier = Modifier.padding(horizontal = 48.dp)) {
                     Column {
                         Text(
-                            text = if (state.error != null) "Could not load" else "Nothing live right now",
+                            text = tr(if (state.error != null) Str.CouldntLoad else Str.NothingLiveRightNow),
                             style = MaterialTheme.typography.headlineSmall,
                             color = c.onSurface,
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = state.error ?: "This refreshes on its own, so it will fill in as channels go live.",
+                            text = state.error ?: tr(Str.RefreshesOnItsOwn),
                             style = MaterialTheme.typography.bodyLarge,
                             color = c.onSurfaceVariant,
                         )
@@ -332,7 +342,7 @@ private fun HomeHero(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TvLivePill()
-                TvShieldPill("ADS BLOCKED")
+                TvShieldPill(tr(Str.AdsBlocked))
             }
             Spacer(Modifier.height(24.dp))
             Text(
@@ -352,7 +362,7 @@ private fun HomeHero(
             )
             Spacer(Modifier.height(32.dp))
             TvExpressiveButton(
-                text = "Watch now",
+                text = tr(Str.WatchNow),
                 onClick = onWatch,
                 style = TvButtonStyle.Filled,
                 size = TvButtonSize.XLarge,
@@ -367,8 +377,8 @@ private fun HomeHero(
 private fun heroMetaLine(stream: StreamInfo, followedLive: Boolean): String = buildList {
     add(stream.userName)
     if (stream.gameName.isNotBlank()) add(stream.gameName)
-    add("${formatTvViewerCount(stream.viewerCount.toLong())} watching")
-    if (followedLive) add("FOLLOWING")
+    add(trn(Str.WatchingCount, stream.viewerCount.toLong(), "count" to formatTvViewerCount(stream.viewerCount.toLong())))
+    if (followedLive) add(tr(Str.FollowButtonFollowing).uppercase())
 }.joinToString(" · ")
 
 /** The signed-out offer: what signing in adds, and a button straight to the sign-in screen. */
@@ -381,16 +391,16 @@ private fun SignInPanel(onSignIn: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(32.dp),
         ) {
             Column(Modifier.weight(1f)) {
-                Text("See the channels you follow", style = MaterialTheme.typography.titleLarge, color = c.onSurface)
+                Text(tr(Str.HomeSignInTitle), style = MaterialTheme.typography.titleLarge, color = c.onSurface)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "You're watching without an account. Sign in with Twitch to bring in your follows and chat.",
+                    tr(Str.HomeSignInHint),
                     style = MaterialTheme.typography.bodyLarge,
                     color = c.onSurfaceVariant,
                 )
             }
             TvExpressiveButton(
-                text = "Sign in",
+                text = tr(Str.SignIn),
                 onClick = onSignIn,
                 style = TvButtonStyle.Filled,
                 size = TvButtonSize.Medium,
@@ -414,12 +424,12 @@ private fun UpdateBanner(versionName: String, onOpenSettings: () -> Unit) {
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
-            "Update available: $versionName",
+            tr(Str.UpdateAvailable, "version" to versionName),
             style = MaterialTheme.typography.titleMedium,
             color = c.onTertiaryContainer,
         )
         TvExpressiveButton(
-            text = "Open Settings",
+            text = tr(Str.OpenSettings),
             onClick = onOpenSettings,
             style = TvButtonStyle.FilledTertiary,
             size = TvButtonSize.Medium,
@@ -440,7 +450,7 @@ private fun ContinueRow(
 ) {
     if (row.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        TvSectionHeading("Continue watching")
+        TvSectionHeading(tr(Str.ContinueWatching))
         TvShelfScroll {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
@@ -499,3 +509,21 @@ private fun ContentRow(
 /** Twitch thumbnail URLs are templates carrying `{width}`/`{height}`. */
 private fun templatedUrl(url: String, width: Int, height: Int): String =
     url.replace("{width}", width.toString()).replace("{height}", height.toString())
+
+/**
+ * Builds the shared player once Home has been up a moment, so opening the first
+ * stream does not build it on the main thread as the stream screen opens. Once
+ * per process; the player then stays built.
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun PrewarmTvPlayer() {
+    val koin = getKoin()
+    LaunchedEffect(Unit) {
+        delay(PLAYER_PREWARM_DELAY_MS)
+        val player = withContext(Dispatchers.IO) { koin.get<TvPlayer>() }
+        if (!player.isBuilt) player.prewarm()
+    }
+}
+
+private const val PLAYER_PREWARM_DELAY_MS = 1_500L

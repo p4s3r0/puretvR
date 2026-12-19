@@ -352,7 +352,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/sums
-          (cd artifacts && sha256sum windows-release/*.exe macos-arm64/*.dmg linux-amd64/*.deb             | sed 's#  [^ ]*/#  #') > artifacts/sums/SHA256SUMS.txt
+          (cd artifacts && sha256sum windows-release/*.exe macos-arm64/*.dmg linux-amd64/*.deb | sed "s#  [^ ]*/#  #") > artifacts/sums/SHA256SUMS.txt
           cat artifacts/sums/SHA256SUMS.txt
 
       # Turn the top CHANGELOG.md section into the user-facing release notes —

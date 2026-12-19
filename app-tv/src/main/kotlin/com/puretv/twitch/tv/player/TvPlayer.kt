@@ -7,17 +7,21 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.puretv.twitch.core.adblock.AdBlockEngine
 import com.puretv.twitch.core.adblock.AdMarkers
 import com.puretv.twitch.core.audio.AudioLevelling
+import com.puretv.twitch.core.vod.VodSpeed
 import okhttp3.Protocol
 import io.ktor.client.HttpClient
 import com.puretv.twitch.core.stream.PlayableStreamCache
@@ -87,6 +91,8 @@ class TvPlayer(
      */
     private val plainHttpClient = okHttpClient.newBuilder().apply { interceptors().clear() }.build()
     private val vodSourceFactory by lazy { HlsMediaSource.Factory(OkHttpDataSource.Factory(plainHttpClient)) }
+    // Clips are single mp4 files, not HLS: the same plain client, read progressively.
+    private val clipSourceFactory by lazy { ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(plainHttpClient)) }
 
     /**
      * True while a VOD is loaded. A VOD has a fixed timeline, so the live-only
@@ -112,7 +118,21 @@ class TvPlayer(
     private var _exoPlayer: ExoPlayer? = null
 
     val exoPlayer: ExoPlayer
-        get() = _exoPlayer ?: buildPlayer().also { _exoPlayer = it }
+        get() = _exoPlayer ?: buildPlayer().also {
+            _exoPlayer = it
+            networkWatcher.start()
+        }
+
+    /** Whether the player has been built. */
+    val isBuilt: Boolean get() = _exoPlayer != null
+
+    /**
+     * Builds the player ahead of the first stream, from an idle moment on Home:
+     * otherwise its construction lands on the main thread as the stream screen opens.
+     */
+    fun prewarm() {
+        exoPlayer
+    }
 
     // "Even out loud and quiet audio". The flag outlives the player; each built
     // player gets its own processor, primed from it.
@@ -131,6 +151,20 @@ class TvPlayer(
         audioLevelling = level
         audioNormalizer?.level = level
     }
+
+    /** Follows the player's audio session so the volume boost sits on the right one. */
+    private fun ExoPlayer.followAudioSessionForBoost() {
+        volumeBoost.attach(audioSessionId)
+        addListener(object : androidx.media3.common.Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) = volumeBoost.attach(audioSessionId)
+        })
+    }
+
+    // "Volume boost": a LoudnessEnhancer on the player's audio session, kept across rebuilds.
+    private val volumeBoost = VolumeBoost()
+
+    /** Sets the volume boost in percent (100 = none), live. Never builds the player. */
+    fun setVolumeBoost(percent: Int) = volumeBoost.setPercent(percent)
 
     private fun buildPlayer(): ExoPlayer = ExoPlayer.Builder(
         context,
@@ -180,6 +214,7 @@ class TvPlayer(
         .apply {
             playWhenReady = true
             addListener(recoveryListener)
+            followAudioSessionForBoost()
         }
 
     /**
@@ -200,6 +235,40 @@ class TvPlayer(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val retryRunnable = Runnable { _exoPlayer?.prepare() }
+
+    /** Set by the stream screen: the network came back (see [onNetworkReturn]). */
+    @Volatile var onNetworkBack: ((newSession: Boolean) -> Unit)? = null
+
+    private val networkWatcher = NetworkReturnWatcher(context, ::onNetworkReturn)
+
+    /**
+     * The network came back or changed. A stream that failed meanwhile starts again
+     * rather than sitting on its error (a live one through its screen, for a fresh
+     * session, since its signed URL may have expired), and the screen is told so chat
+     * can redial too. A healthy player is left to ExoPlayer.
+     */
+    private fun onNetworkReturn(firstReport: Boolean) {
+        val player = _exoPlayer ?: return
+        val action = networkBackAction(
+            firstReport = firstReport,
+            hasMedia = player.mediaItemCount > 0,
+            failed = player.playerError != null,
+            isVod = isVod,
+        )
+        val callback = onNetworkBack
+        if (action.player != PlayerOnNetworkBack.NOTHING) {
+            mainHandler.removeCallbacks(retryRunnable)
+            errorRetries = 0
+            // Prepare even when the screen will also ask for a fresh live session: the
+            // network often reports itself before DNS works, and a single fresh-session
+            // attempt that fails would leave the error on screen. Preparing restarts the
+            // retry chain; a fresh session, once applied, replaces the media item.
+            player.prepare()
+        }
+        if (action.player == PlayerOnNetworkBack.NEW_SESSION || action.redialChat) {
+            callback?.invoke(action.player == PlayerOnNetworkBack.NEW_SESSION)
+        }
+    }
 
     // Local-only timing: how far behind live the stream settled, logged twice
     // after the first frame (TimingLog, logcat tag PureTvTiming), so low latency
@@ -269,6 +338,9 @@ class TvPlayer(
         isVod = false
         this.lowLatency = lowLatency
         with(exoPlayer) {
+            // A VOD may have left a custom speed behind; live runs at 1x and lets the
+            // live speed control make its own small adjustments for latency.
+            setPlaybackParameters(PlaybackParameters.DEFAULT)
             setMediaItem(MediaItem.Builder().setUri(url).setLiveConfiguration(liveConfiguration(lowLatency)).build())
             prepare()
             play()
@@ -281,7 +353,13 @@ class TvPlayer(
      * (see [plainHttpClient]), no live configuration, no latency sampling.
      * Seeking and resuming go through the player's own seekTo, never a reload.
      */
-    fun playVod(url: String, startPositionMs: Long = 0L) {
+    fun playVod(
+        url: String,
+        startPositionMs: Long = 0L,
+        speed: Float = VodSpeed.NORMAL,
+        // A clip's mp4 rather than a VOD's HLS; seeking, speed and teardown are the same.
+        progressive: Boolean = false,
+    ) {
         errorRetries = 0
         mainHandler.removeCallbacks(retryRunnable)
         mainHandler.removeCallbacks(latencySample)
@@ -289,15 +367,39 @@ class TvPlayer(
         lowLatency = false
         val item = MediaItem.Builder().setUri(url).build()
         with(exoPlayer) {
-            setMediaSource(vodSourceFactory.createMediaSource(item), startPositionMs.coerceAtLeast(0L))
+            // Media3 keeps the pitch at any speed (its audio processor stretches time).
+            setPlaybackSpeed(VodSpeed.coerce(speed))
+            setMediaSource((if (progressive) clipSourceFactory else vodSourceFactory).createMediaSource(item), startPositionMs.coerceAtLeast(0L))
             prepare()
             play()
         }
     }
 
-    fun togglePlayPause() {
-        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+    /**
+     * Changes the playing VOD's speed. Ignored while a live stream has the player.
+     */
+    fun setVodSpeed(speed: Float) {
+        if (isVod) exoPlayer.setPlaybackSpeed(VodSpeed.coerce(speed))
     }
+
+    /**
+     * How far behind the live edge playback is, from the player's own reading of the
+     * stream's clock, or the latency target when it has none yet. For watch history.
+     */
+    fun behindLiveMs(): Long =
+        exoPlayer.currentLiveOffset.takeIf { it != C.TIME_UNSET && it >= 0 } ?: LiveLatency.EXO_TARGET_OFFSET_MS
+
+    /**
+     * Play or pause, as the button shows it (see [showsPause]). Not by isPlaying, which
+     * is false while buffering: pressing then called play(), which did nothing.
+     * An idle player (stopped, or after an error) is prepared again.
+     */
+    fun togglePlayPause() {
+        Util.handlePlayPauseButtonAction(exoPlayer)
+    }
+
+    /** Whether a play/pause button should offer Pause: playing or buffering towards it. */
+    fun showsPause(player: Player = exoPlayer): Boolean = !Util.shouldShowPlayButton(player)
 
     /**
      * Read by the playlist interceptor on OkHttp threads: while true it hands
@@ -373,8 +475,10 @@ class TvPlayer(
      * never touches a released player.
      */
     fun release() {
+        networkWatcher.stop()
         mainHandler.removeCallbacks(retryRunnable)
         mainHandler.removeCallbacks(latencySample)
+        volumeBoost.release()
         _exoPlayer?.release()
         _exoPlayer = null
         errorRetries = 0

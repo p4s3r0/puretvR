@@ -1,7 +1,5 @@
 package com.puretv.twitch.desktop.ui.screens
 
-import com.puretv.twitch.desktop.platform.AppRestart
-import com.puretv.twitch.desktop.player.DesktopPlayerProvider
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -10,12 +8,11 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -27,8 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,82 +32,91 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.puretv.twitch.core.model.ChatMessage
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
+import com.puretv.twitch.core.model.ClipInfo
+import com.puretv.twitch.core.vod.MutedStretches
+import com.puretv.twitch.core.vod.VodSpeed
 import com.puretv.twitch.desktop.data.DesktopSettingsStore
+import com.puretv.twitch.desktop.platform.AppRestart
+import com.puretv.twitch.desktop.player.DesktopPlayerProvider
 import com.puretv.twitch.desktop.player.VlcPlayerView
+import com.puretv.twitch.desktop.player.WindowPlayback
 import com.puretv.twitch.desktop.player.formatTimecode
 import com.puretv.twitch.desktop.ui.AddOutcome
-import com.puretv.twitch.desktop.ui.LocalAppShell
-import com.puretv.twitch.desktop.ui.MultiSession
-import com.puretv.twitch.desktop.ui.note
-import com.puretv.twitch.desktop.ui.toTileSource
-import com.puretv.twitch.desktop.ui.PlayerMode
 import com.puretv.twitch.desktop.ui.AppWindows
+import com.puretv.twitch.desktop.ui.HeldKey
+import com.puretv.twitch.desktop.ui.LocalAppShell
 import com.puretv.twitch.desktop.ui.LocalAwtWindow
-import com.puretv.twitch.desktop.ui.NativePointerActivity
 import com.puretv.twitch.desktop.ui.LocalWindowPlayback
-import com.puretv.twitch.desktop.player.WindowPlayback
+import com.puretv.twitch.desktop.ui.MultiSession
+import com.puretv.twitch.desktop.ui.NativePointerActivity
+import com.puretv.twitch.desktop.ui.PlayerMode
+import com.puretv.twitch.desktop.ui.PlayerShortcuts
+import com.puretv.twitch.desktop.ui.ShortcutAction
 import com.puretv.twitch.desktop.ui.VodChatViewModel
 import com.puretv.twitch.desktop.ui.VodLaunch
 import com.puretv.twitch.desktop.ui.VodPlayerViewModel
-import com.puretv.twitch.desktop.ui.chat.nextFollowing
-import com.puretv.twitch.desktop.ui.chat.scrollAnchor
-import com.puretv.twitch.desktop.ui.components.PlayerGate
-import com.puretv.twitch.desktop.ui.components.PlayerOverlayContent
-import com.puretv.twitch.desktop.player.NativeLibs
-import com.puretv.twitch.desktop.ui.components.VideoOverlay
-import com.puretv.twitch.desktop.ui.components.VideoOverlayWindow
-import com.puretv.twitch.desktop.ui.components.anchoredBy
-import com.puretv.twitch.desktop.ui.components.rememberScreenAnchor
-import com.puretv.twitch.desktop.ui.components.ChatMessageRow
+import com.puretv.twitch.desktop.ui.clipByline
+import com.puretv.twitch.desktop.ui.components.ChatSidePanel
+import com.puretv.twitch.desktop.ui.components.CoverImage
 import com.puretv.twitch.desktop.ui.components.ExpressiveButton
 import com.puretv.twitch.desktop.ui.components.ExpressiveButtonSize
 import com.puretv.twitch.desktop.ui.components.ExpressiveButtonStyle
-import com.puretv.twitch.desktop.ui.components.PlayerIconButton
 import com.puretv.twitch.desktop.ui.components.ExpressiveIconButton
 import com.puretv.twitch.desktop.ui.components.ExpressiveIcons
 import com.puretv.twitch.desktop.ui.components.ExpressiveSlider
+import com.puretv.twitch.desktop.ui.components.PlayerGate
+import com.puretv.twitch.desktop.ui.components.PlayerOverlayContent
 import com.puretv.twitch.desktop.ui.components.PlayerSettingsMenu
 import com.puretv.twitch.desktop.ui.components.RtxMenuState
 import com.puretv.twitch.desktop.ui.components.SeekPreview
+import com.puretv.twitch.desktop.ui.components.VideoOverlay
+import com.puretv.twitch.desktop.ui.components.VideoOverlayWindow
+import com.puretv.twitch.desktop.ui.components.anchoredBy
 import com.puretv.twitch.desktop.ui.components.expressiveClickable
+import com.puretv.twitch.desktop.ui.components.rememberChatWidth
+import com.puretv.twitch.desktop.ui.components.rememberScreenAnchor
+import com.puretv.twitch.desktop.ui.components.topBarChannelLink
+import com.puretv.twitch.desktop.ui.fullVideoLaunch
+import com.puretv.twitch.desktop.ui.note
 import com.puretv.twitch.desktop.ui.rememberDesktopViewModel
 import com.puretv.twitch.desktop.ui.theme.PureTvMotion
 import com.puretv.twitch.desktop.ui.theme.PureTvTheme
 import com.puretv.twitch.desktop.ui.theme.PureTvType
+import com.puretv.twitch.desktop.ui.theme.fadeInOnEnter
+import com.puretv.twitch.desktop.ui.toTileSource
+import java.awt.KeyEventDispatcher
+import java.awt.KeyboardFocusManager
+import java.awt.event.KeyEvent
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.koin.core.Koin
-import kotlin.math.roundToInt
 import org.koin.core.parameter.parametersOf
-import java.awt.KeyEventDispatcher
-import java.awt.KeyboardFocusManager
-import java.awt.event.KeyEvent
 
 /** The player-chrome card radius. Fixed rather than [PureTvTheme.shapes] because the
  *  live and VOD players share this exact silhouette regardless of the user's shape
  *  intensity setting -- it is a player-surface convention, not a content-card one. */
+private val PlayerCardShape = RoundedCornerShape(24.dp)
 
 /** Arrow-key skip distances. Shift takes the coarse step, matching most players. */
 private const val SeekStepMs = 10_000L
@@ -123,20 +128,37 @@ private const val SeekStepLargeMs = 30_000L
  * and the shortcuts below. Preserves resume prompt, scrub preview, transport,
  * quality, and the synced chat-replay panel.
  *
- *   F      toggle fullscreen      T          toggle theater
+ *   F, F11 toggle fullscreen      T          toggle theater
  *   C      toggle chat            Space      play/pause
  *   Esc    exit immersive         Left/Right skip 10s (Shift: 30s)
  */
 @Composable
-fun VodPlayerContent(koin: Koin, launch: VodLaunch, onBack: () -> Unit) {
+fun VodPlayerContent(
+    koin: Koin,
+    launch: VodLaunch,
+    onBack: () -> Unit,
+    onOpenChannel: () -> Unit = {},
+    // A clip's "Watch full video at this moment": its broadcast, from where the clip starts.
+    onWatchVod: (VodLaunch) -> Unit = {},
+) {
     val windowPlayback = LocalWindowPlayback.current ?: remember { koin.get<WindowPlayback>() }
     // Never wait for the player on the UI thread (see PlayerGate).
-    PlayerGate(windowPlayback, onBack) { VodPlayerScreen(koin, launch, windowPlayback, onBack) }
+    PlayerGate(windowPlayback, onBack) { VodPlayerScreen(koin, launch, windowPlayback, onBack, onOpenChannel, onWatchVod) }
 }
 
 @Composable
-private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: WindowPlayback, onBack: () -> Unit) {
-    val viewModel = rememberDesktopViewModel(launch.vodId) { koin.get<VodPlayerViewModel> { parametersOf(launch, windowPlayback) } }
+private fun VodPlayerScreen(
+    koin: Koin,
+    launch: VodLaunch,
+    windowPlayback: WindowPlayback,
+    onBack: () -> Unit,
+    onOpenChannel: () -> Unit,
+    onWatchVod: (VodLaunch) -> Unit,
+) {
+    // A clip plays here in clip mode: no chat replay, multi-stream or pop out (those are
+    // a broadcast's), and an end card in place of the last frame.
+    val clip = launch.clip
+    val viewModel = rememberDesktopViewModel(launch.playerKey) { koin.get<VodPlayerViewModel> { parametersOf(launch, windowPlayback) } }
     val state by viewModel.state.collectAsState()
     // Only the error branch below reads `status` at this level; the position slider
     // lives in VodControls, which collects the full status itself. Project away the
@@ -148,8 +170,12 @@ private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: Windo
             .map { it.copy(positionMs = 0L, durationMs = 0L) }
             .distinctUntilChanged()
     }.collectAsState(initial = viewModel.status.value.copy(positionMs = 0L, durationMs = 0L))
-    val chatViewModel = rememberDesktopViewModel(launch.vodId) { koin.get<VodChatViewModel> { parametersOf(launch.vodId, launch.channelLogin, windowPlayback) } }
-    val chatMessages by chatViewModel.messages.collectAsState()
+    val chatViewModel = if (clip == null) {
+        rememberDesktopViewModel(launch.vodId) { koin.get<VodChatViewModel> { parametersOf(launch.vodId, launch.channelLogin, windowPlayback) } }
+    } else {
+        null
+    }
+    val chatMessages = chatViewModel?.messages?.collectAsState()?.value.orEmpty()
     val settingsStore = remember { koin.get<DesktopSettingsStore>() }
     val playerProvider = remember { koin.get<DesktopPlayerProvider>() }
     val appSettings by settingsStore.settings.collectAsState()
@@ -168,17 +194,20 @@ private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: Windo
     val mode = shell.playerMode
     val isChatOpen = shell.isChatOpen
     val c = PureTvTheme.colors
+    val chatWidth = rememberChatWidth(settingsStore)
 
     var controlsVisible by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
     var hideJob by remember { mutableStateOf<Job?>(null) }
     val currentMode by rememberUpdatedState(mode)
-    // The pointer resting on the floating bars (or the playback menu open) keeps them up.
-    var controlsHeld by remember { mutableStateOf(false) }
+    // The pointer resting on the floating bars, or the playback menu open, keeps them up
+    // (kept apart, so closing the menu under the pointer does not start the hide timer).
+    var barsHovered by remember { mutableStateOf(false) }
+    var menuHeld by remember { mutableStateOf(false) }
     fun resetControls() {
         controlsVisible = true
         hideJob?.cancel()
-        if (currentMode != PlayerMode.DEFAULT && !controlsHeld) {
+        if (currentMode != PlayerMode.DEFAULT && !barsHovered && !menuHeld) {
             hideJob = scope.launch {
                 delay(PureTvMotion.ControlsAutoHideMs)
                 controlsVisible = false
@@ -188,47 +217,69 @@ private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: Windo
     LaunchedEffect(mode) { resetControls() }
 
     val latestMode = rememberUpdatedState(mode)
+    val latestMenuOpen = rememberUpdatedState(settingsMenuOpen)
     val myWindow = LocalAwtWindow.current
     DisposableEffect(Unit) {
-        // A held A sends a KEY_PRESSED per auto-repeat; only the first one toggles.
-        var audioKeyHeld = false
+        // A held key sends a KEY_PRESSED per auto-repeat. Through the live player's table,
+        // toggles fire once per press (a held F used to flip fullscreen about 30 times a
+        // second) and Ctrl or Alt combinations are left to the system.
+        val held = HeldKey()
         val dispatcher = KeyEventDispatcher { e ->
             // A key pressed in another PureTV window (a popped-out tile, a second window) is that window's.
-            if (!AppWindows.handlesKeys(myWindow)) return@KeyEventDispatcher false
-            if (e.id == KeyEvent.KEY_RELEASED && e.keyCode == KeyEvent.VK_A) audioKeyHeld = false
+            if (!AppWindows.handlesKeys(myWindow)) {
+                held.clear()
+                return@KeyEventDispatcher false
+            }
+            if (e.id == KeyEvent.KEY_RELEASED) held.released(e.keyCode)
             if (e.id != KeyEvent.KEY_PRESSED) return@KeyEventDispatcher false
+            val isRepeat = held.pressed(e.keyCode)
             val m = latestMode.value
+            val ctrlOrAlt = e.isControlDown || e.isMetaDown || e.isAltDown
             // Any key brings hidden controls back; the key itself still does its own job below.
             if (m != PlayerMode.DEFAULT) resetControls()
-            when (e.keyCode) {
-                KeyEvent.VK_F -> { shell.setPlayerMode(if (m == PlayerMode.FULLSCREEN) PlayerMode.DEFAULT else PlayerMode.FULLSCREEN); true }
-                KeyEvent.VK_T -> { shell.setPlayerMode(if (m == PlayerMode.THEATER) PlayerMode.DEFAULT else PlayerMode.THEATER); true }
-                KeyEvent.VK_C -> { shell.toggleChat(); true }
-                KeyEvent.VK_SPACE -> { viewModel.togglePlayPause(); true }
-                KeyEvent.VK_ESCAPE -> if (m != PlayerMode.DEFAULT) { shell.exitImmersive(); true } else false
-                // A: even out loud and quiet audio, as on the live player. Not with Ctrl or
-                // Alt, so system shortcuts (select all) keep working.
-                KeyEvent.VK_A -> if (!e.isControlDown && !e.isAltDown && !e.isMetaDown) {
-                    if (!audioKeyHeld) viewModel.toggleAudioNormalizer()
-                    audioKeyHeld = true
-                    true
-                } else {
-                    false
-                }
-                // Skip back / forward. Auto-repeat scrubs, since AWT sends a fresh
-                // KEY_PRESSED per repeat. resetControls() rides along so a seek in
-                // an immersive mode brings the timecode back rather than leaving
-                // the viewer jumping around behind hidden chrome; the mouse-move
-                // handler above already drives it far harder than key repeat does.
-                KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT -> {
-                    val step = if (e.isShiftDown) SeekStepLargeMs else SeekStepMs
-                    val delta = if (e.keyCode == KeyEvent.VK_RIGHT) step else -step
-                    // Unconsumed when the media cannot seek yet, so a still-resolving
-                    // VOD leaves the arrows to normal focus traversal.
-                    if (viewModel.seekBy(delta)) { resetControls(); true } else false
-                }
-                else -> false
+            // Skip back / forward: the one thing here that repeats, so holding an arrow
+            // scrubs. resetControls() rides along so a seek in an immersive mode brings
+            // the timecode back rather than leaving the viewer jumping around behind
+            // hidden chrome.
+            if ((e.keyCode == KeyEvent.VK_LEFT || e.keyCode == KeyEvent.VK_RIGHT) && !ctrlOrAlt) {
+                val step = if (e.isShiftDown) SeekStepLargeMs else SeekStepMs
+                val delta = if (e.keyCode == KeyEvent.VK_RIGHT) step else -step
+                // Unconsumed when the media cannot seek yet, so a still-resolving
+                // VOD leaves the arrows to normal focus traversal.
+                return@KeyEventDispatcher if (viewModel.seekBy(delta)) { resetControls(); true } else false
             }
+            val action = PlayerShortcuts.actionFor(
+                keyCode = e.keyCode,
+                keyChar = e.keyChar,
+                ctrlOrAlt = ctrlOrAlt,
+                immersive = m != PlayerMode.DEFAULT,
+                isRepeat = isRepeat,
+                menuOpen = latestMenuOpen.value,
+                vod = true,
+            ) ?: return@KeyEventDispatcher false
+            when (action) {
+                ShortcutAction.ToggleFullscreen -> shell.toggleFullscreen()
+                ShortcutAction.ToggleTheater -> shell.setPlayerMode(if (m == PlayerMode.THEATER) PlayerMode.DEFAULT else PlayerMode.THEATER)
+                ShortcutAction.ToggleChat -> {
+                    // A clip has no chat replay to show; the key is left alone.
+                    if (clip != null) return@KeyEventDispatcher false
+                    shell.toggleChat()
+                }
+                ShortcutAction.TogglePlayPause -> viewModel.togglePlayPause()
+                ShortcutAction.ExitImmersive -> shell.exitImmersive()
+                // A: even out loud and quiet audio, as on the live player.
+                ShortcutAction.ToggleAudioNormalizer -> viewModel.toggleAudioNormalizer()
+                // Esc closes the playback menu before it leaves fullscreen.
+                ShortcutAction.CloseMenu -> settingsMenuOpen = false
+                // < and >: one speed slower or faster; the controls come back to show it.
+                ShortcutAction.SpeedDown, ShortcutAction.SpeedUp -> {
+                    viewModel.stepSpeed(up = action == ShortcutAction.SpeedUp)
+                    resetControls()
+                }
+                // The rest belong to the live player only; leave the key alone here.
+                else -> return@KeyEventDispatcher false
+            }
+            true
         }
         val kfm = KeyboardFocusManager.getCurrentKeyboardFocusManager()
         kfm.addKeyEventDispatcher(dispatcher)
@@ -238,22 +289,28 @@ private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: Windo
     // Compose never hears the mouse over the native video, which in fullscreen is everywhere.
     NativePointerActivity(enabled = mode != PlayerMode.DEFAULT) { resetControls() }
 
-    // Callback video is drawn by Compose and does not need a transparent window.
-    val inlineOverlay = NativeLibs.callbackVideo()
-    val overlaySupported = remember(myWindow, inlineOverlay) { !inlineOverlay && myWindow != null && VideoOverlay.supportedOn(myWindow) }
+    // The bars float over the video in a see-through window (see VideoOverlay),
+    // so in theater and fullscreen they fade over the picture and the video keeps its size.
+    val overlaySupported = remember(myWindow) { myWindow != null && VideoOverlay.supportedOn(myWindow) }
     val overlayWindow = myWindow?.takeIf { overlaySupported }
-    val floatBars = (inlineOverlay || overlayWindow != null) && mode != PlayerMode.DEFAULT
+    val floatBars = overlayWindow != null && mode != PlayerMode.DEFAULT
     val videoAnchor = rememberScreenAnchor(overlayWindow)
     LaunchedEffect(settingsMenuOpen) {
-        controlsHeld = settingsMenuOpen
+        menuHeld = settingsMenuOpen
         resetControls()
     }
-    val toggleFullscreen = { shell.setPlayerMode(if (mode == PlayerMode.FULLSCREEN) PlayerMode.DEFAULT else PlayerMode.FULLSCREEN) }
+    val toggleFullscreen = { shell.toggleFullscreen() }
     val topBar: @Composable (Boolean) -> Unit = { floating ->
         VodTopBar(
             mode = mode,
-            title = launch.title.ifBlank { "Past broadcast" },
-            channelLogin = note ?: launch.channelLogin,
+            title = when {
+                clip != null -> clip.title.ifBlank { tr(Str.Clip) }
+                else -> launch.title.ifBlank { state.videoTitle ?: tr(Str.HistoryUntitledVideo) }
+            },
+            channelLogin = note ?: clip?.let(::clipByline) ?: launch.channelLogin,
+            // While a note stands in for the channel line it is a message, not a link.
+            onOpenChannel = onOpenChannel.takeIf { note == null && launch.channelLogin.isNotBlank() },
+            broadcastActions = clip == null,
             onAddToMulti = {
                 val outcome = multiSession.addVod(launch.toTileSource(viewModel.status.value.positionMs))
                 if (outcome == AddOutcome.Full) note = outcome.note(popped = false)
@@ -310,37 +367,57 @@ private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: Windo
                 onAudioNormalizerChange = viewModel::setAudioNormalizer,
                 audioLevelling = appSettings.audioLevelling,
                 onAudioLevellingSelected = viewModel::setAudioLevelling,
+                speed = state.speed,
+                onSpeedSelected = viewModel::setSpeed,
             )
         }
     }
 
-    val playerOverlay: @Composable BoxScope.() -> Unit = {
-        PlayerOverlayContent(
-            floating = floatBars,
-            controlsVisible = controlsVisible,
-            buffering = status.isBuffering,
-            isPlaying = status.isPlaying,
-            onActivity = { if (mode != PlayerMode.DEFAULT) resetControls() },
-            onHold = { held ->
-                controlsHeld = held || settingsMenuOpen
-                resetControls()
-            },
-            onTogglePlayPause = viewModel::togglePlayPause,
-            onToggleFullscreen = toggleFullscreen,
-            topBar = { topBar(true) },
-            notices = { if (floatBars) settingsMenu() },
-            controls = { controls(true) },
-        )
-    }
     if (overlayWindow != null) {
-        VideoOverlayWindow(owner = overlayWindow, anchor = videoAnchor, content = playerOverlay)
+        VideoOverlayWindow(owner = overlayWindow, anchor = videoAnchor) {
+            PlayerOverlayContent(
+                floating = floatBars,
+                controlsVisible = controlsVisible,
+                buffering = status.isBuffering,
+                isPlaying = status.isPlaying,
+                onActivity = { if (mode != PlayerMode.DEFAULT) resetControls() },
+                onHold = { held ->
+                    barsHovered = held
+                    resetControls()
+                },
+                // An open menu closes rather than the video pausing.
+                onVideoPress = {
+                    if (settingsMenuOpen) {
+                        settingsMenuOpen = false
+                        true
+                    } else {
+                        false
+                    }
+                },
+                onToggleFullscreen = toggleFullscreen,
+                // The wheel over the video sets the volume, as on the live player.
+                onWheel = { up ->
+                    val s = viewModel.status.value
+                    if (s.isMuted) {
+                        if (up) viewModel.toggleMute()
+                    } else {
+                        viewModel.setVolume(PlayerShortcuts.steppedVolume(s.volume, up))
+                    }
+                    resetControls()
+                },
+                topBar = { topBar(true) },
+                notices = { settingsMenu() },
+                controls = { controls(true) },
+            )
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.surfaceLowest)
-            .padding(8.dp)
+            // Edge to edge in theater and fullscreen, as on the live screen.
+            .background(if (mode != PlayerMode.DEFAULT) Color.Black else c.surfaceLowest)
+            .padding(if (mode != PlayerMode.DEFAULT) 0.dp else 8.dp)
             .pointerInput(mode) {
                 var lastPos: Offset? = null
                 awaitPointerEventScope {
@@ -357,7 +434,7 @@ private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: Windo
                 }
             },
     ) {
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxSize()) {
             Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AnimatedVisibility(
                     visible = !floatBars && (controlsVisible || mode == PlayerMode.DEFAULT),
@@ -368,12 +445,11 @@ private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: Windo
                     topBar(false)
                 }
 
-                // Callback video shares Compose clipping. A native Canvas stays edge to edge.
+                // The AWT Canvas is a heavyweight surface: it paints above every Compose
+                // layer and ignores clipping, so this slot stays an unrounded rectangle:
+                // no card radius here, unlike its siblings above and below.
                 Box(
-                    modifier = Modifier.fillMaxWidth().weight(1f)
-                        .then(if (inlineOverlay && mode == PlayerMode.DEFAULT) Modifier.clip(PureTvTheme.shapes.mdShape) else Modifier)
-                        .background(Color.Black)
-                        .anchoredBy(videoAnchor),
+                    modifier = Modifier.fillMaxWidth().weight(1f).background(Color.Black).anchoredBy(videoAnchor),
                     contentAlignment = Alignment.Center,
                 ) {
                     when {
@@ -382,6 +458,13 @@ private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: Windo
                         // Self-clears on recovery (file-loaded/playing resets error).
                         status.error != null && !status.isPlaying && !status.isBuffering ->
                             Text(status.error!!, color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(24.dp))
+                        // The clip ended: the card takes the video's place (nothing Compose draws can sit
+                        // over the native surface), offering it again or the broadcast it came from.
+                        clip != null && state.clipEnded -> ClipEndCard(
+                            clip = clip,
+                            onReplay = { viewModel.replayClip() },
+                            onWatchVod = clip.fullVideoLaunch()?.let { full -> { onWatchVod(full) } },
+                        )
                         state.error != null ->
                             Text(state.error!!, color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(24.dp))
                         else -> VlcPlayerView(
@@ -391,12 +474,13 @@ private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: Windo
                         )
                     }
                     if (state.loading && state.error == null) {
-                        Text("Loading…", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        Text(tr(Str.LoadingShort), color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                     }
-                    if (inlineOverlay) playerOverlay()
                 }
 
-                if (!floatBars) settingsMenu()
+                // Over the video in its see-through window when there is one, so opening the
+                // menu never resizes the video; otherwise between the video and the controls.
+                if (overlayWindow == null) settingsMenu()
 
                 AnimatedVisibility(
                     visible = !floatBars && (controlsVisible || mode == PlayerMode.DEFAULT),
@@ -407,72 +491,11 @@ private fun VodPlayerScreen(koin: Koin, launch: VodLaunch, windowPlayback: Windo
                 }
             }
 
-            if (isChatOpen) {
-                Column(Modifier.width(392.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val listState = rememberLazyListState()
-                    // Geometry only DETECTS the bottom; it does NOT gate auto-scroll.
-                    var following by remember { mutableStateOf(true) }
-                    val atBottom by remember {
-                        derivedStateOf {
-                            val info = listState.layoutInfo
-                            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-                            info.totalItemsCount == 0 || lastVisible >= info.totalItemsCount - 1
-                        }
-                    }
-                    // Auto-scroll on every new message while FOLLOWING: instant and intent-gated
-                    // so it keeps up with VOD's bursty per-second batch appends (the bug: a batch
-                    // makes the geometry read "not at bottom", which used to skip the scroll).
-                    LaunchedEffect(scrollAnchor(chatMessages)) {
-                        if (chatMessages.isNotEmpty() && following) listState.scrollToItem(chatMessages.lastIndex)
-                    }
-                    // A user scroll away from the bottom pauses; reaching the bottom resumes.
-                    LaunchedEffect(listState) {
-                        snapshotFlow { atBottom to listState.isScrollInProgress }.collect { (bottom, scrolling) ->
-                            following = nextFollowing(following, atBottom = bottom, userScrolling = scrolling)
-                        }
-                    }
-
-                    Box(Modifier.weight(1f).fillMaxWidth().clip(PureTvTheme.shapes.mdShape).background(c.surfaceContainer)) {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
-                            contentPadding = PaddingValues(vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            items(chatMessages, key = { it.id }) { msg: ChatMessage ->
-                                ChatMessageRow(message = msg, showTimestamps = false)
-                            }
-                        }
-                        // Twitch parity: paused while scrolled up. Clicking snaps to the
-                        // bottom and resumes following so replay chat keeps going.
-                        if (!following) {
-                            val resumeInteraction = remember { MutableInteractionSource() }
-                            val shapes = PureTvTheme.shapes
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 12.dp)
-                                    .expressiveClickable(
-                                        interaction = resumeInteraction,
-                                        onClick = {
-                                            // Guard scrollToItem(-1): a VOD backward seek can empty the
-                                            // replay buffer while this pill is still shown (audit U3).
-                                            scope.launch { following = true; if (chatMessages.isNotEmpty()) listState.scrollToItem(chatMessages.lastIndex) }
-                                        },
-                                        restRadius = shapes.pill,
-                                        hoverRadius = shapes.pillMorph,
-                                        color = c.primary,
-                                    )
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                            ) {
-                                Text(
-                                    "Chat paused due to scroll",
-                                    color = c.onPrimary,
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                            }
-                        }
-                    }
+            // The live screen's chat column: its width, handle and motion, and its list
+            // (read only: a replay has nothing to click through to).
+            ChatSidePanel(open = isChatOpen && clip == null, width = chatWidth, gap = 8.dp) { panelModifier ->
+                Box(panelModifier.clip(PlayerCardShape).background(c.surfaceContainer)) {
+                    ChatMessageList(messages = chatMessages, actions = null, modifier = Modifier.fillMaxSize())
                 }
             }
         }
@@ -484,7 +507,10 @@ private fun VodTopBar(
     mode: PlayerMode,
     title: String,
     channelLogin: String,
+    onOpenChannel: (() -> Unit)?,
     isChatOpen: Boolean,
+    // Multi-stream, pop out and chat belong to a broadcast; a clip shows none of them.
+    broadcastActions: Boolean = true,
     onBack: () -> Unit,
     onAddToMulti: () -> Unit,
     onPopOut: () -> Unit,
@@ -497,77 +523,79 @@ private fun VodTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(43.dp)
-            .clip(PureTvTheme.shapes.mdShape)
+            .height(56.dp)
+            .clip(PlayerCardShape)
             .background(if (floating) Color.Transparent else c.surfaceContainer)
-            .padding(horizontal = 6.dp),
+            .padding(start = if (mode == PlayerMode.DEFAULT) 8.dp else 20.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (mode == PlayerMode.DEFAULT) {
             ExpressiveIconButton(
                 icon = ExpressiveIcons.Back,
-                contentDescription = "Back",
+                contentDescription = tr(Str.Back),
                 onClick = onBack,
-                boxSize = 30.dp,
-                iconSize = 17.dp,
+                boxSize = 36.dp,
             )
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
                 color = c.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (channelLogin.isNotBlank()) {
+                // The channel line opens the channel page. Its hover surface reaches a little
+                // past the text, pulled back by the same amount so it stays under the title.
                 Text(
                     channelLogin,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = c.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = if (onOpenChannel == null) Modifier else Modifier
+                        .offset(x = (-6).dp)
+                        .topBarChannelLink(onOpenChannel, floating)
+                        .padding(horizontal = 6.dp),
                 )
             }
         }
-        ExpressiveIconButton(
-            icon = ExpressiveIcons.Grid,
-            contentDescription = "Add to multi-stream",
-            onClick = onAddToMulti,
-            boxSize = 30.dp,
-            iconSize = 17.dp,
-        )
-        ExpressiveIconButton(
-            icon = ExpressiveIcons.OpenInNew,
-            contentDescription = "Pop out into its own window",
-            onClick = onPopOut,
-            boxSize = 30.dp,
-            iconSize = 17.dp,
-        )
-        ExpressiveIconButton(
-            icon = ExpressiveIcons.Chat,
-            contentDescription = "Toggle chat",
-            onClick = onToggleChat,
-            style = if (isChatOpen) ExpressiveButtonStyle.Tonal else ExpressiveButtonStyle.Text,
-            boxSize = 30.dp,
-            iconSize = 17.dp,
-        )
+        if (broadcastActions) {
+            ExpressiveIconButton(
+                icon = ExpressiveIcons.Grid,
+                contentDescription = tr(Str.AddToMulti),
+                onClick = onAddToMulti,
+                boxSize = 36.dp,
+            )
+            ExpressiveIconButton(
+                icon = ExpressiveIcons.OpenInNew,
+                contentDescription = tr(Str.PopOutOwnWindow),
+                onClick = onPopOut,
+                boxSize = 36.dp,
+            )
+            ExpressiveIconButton(
+                icon = ExpressiveIcons.Chat,
+                contentDescription = tr(Str.ToggleChat),
+                onClick = onToggleChat,
+                style = if (isChatOpen) ExpressiveButtonStyle.Tonal else ExpressiveButtonStyle.Text,
+                boxSize = 36.dp,
+            )
+        }
         ExpressiveIconButton(
             icon = ExpressiveIcons.AspectRatio,
-            contentDescription = "Theater mode",
+            contentDescription = tr(Str.TheaterMode),
             onClick = onToggleTheater,
             style = if (mode == PlayerMode.THEATER) ExpressiveButtonStyle.Tonal else ExpressiveButtonStyle.Text,
-            boxSize = 30.dp,
-            iconSize = 17.dp,
+            boxSize = 36.dp,
         )
         ExpressiveIconButton(
             icon = if (mode == PlayerMode.FULLSCREEN) ExpressiveIcons.FullscreenExit else ExpressiveIcons.Fullscreen,
-            contentDescription = "Fullscreen",
+            contentDescription = tr(Str.Fullscreen),
             onClick = onToggleFullscreen,
             style = if (mode == PlayerMode.FULLSCREEN) ExpressiveButtonStyle.Tonal else ExpressiveButtonStyle.Text,
-            boxSize = 30.dp,
-            iconSize = 17.dp,
+            boxSize = 36.dp,
         )
     }
 }
@@ -583,23 +611,24 @@ private fun VodControls(
     val state by viewModel.state.collectAsState()
     val status by viewModel.status.collectAsState()
     val c = PureTvTheme.colors
+    val shapes = PureTvTheme.shapes
 
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(PureTvTheme.shapes.mdShape)
+            .clip(PlayerCardShape)
             .background(if (floating) Color.Transparent else c.surfaceContainer)
-            .padding(horizontal = if (floating) 12.dp else 6.dp),
+            .padding(horizontal = if (floating) 20.dp else 16.dp),
     ) {
         state.resumeOfferMs?.let { at ->
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Resume from ${formatTimecode(at)}?", style = PureTvType.data, color = c.onSurface, modifier = Modifier.weight(1f))
-                ExpressiveButton(text = "Resume", onClick = viewModel::resume, style = ExpressiveButtonStyle.Filled, size = ExpressiveButtonSize.Small)
+                Text(tr(Str.ResumeFrom, "time" to formatTimecode(at)), style = PureTvType.data, color = c.onSurface, modifier = Modifier.weight(1f))
+                ExpressiveButton(text = tr(Str.Resume), onClick = viewModel::resume, style = ExpressiveButtonStyle.Filled, size = ExpressiveButtonSize.Small)
                 Spacer(Modifier.width(8.dp))
-                ExpressiveButton(text = "Start over", onClick = viewModel::startOver, style = ExpressiveButtonStyle.Outlined, size = ExpressiveButtonSize.Small)
+                ExpressiveButton(text = tr(Str.StartOver), onClick = viewModel::startOver, style = ExpressiveButtonStyle.Outlined, size = ExpressiveButtonSize.Small)
             }
         }
 
@@ -620,44 +649,153 @@ private fun VodControls(
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth().height(40.dp),
+            modifier = Modifier.fillMaxWidth().height(80.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            PlayerIconButton(
-                if (status.isPlaying) ExpressiveIcons.Pause else ExpressiveIcons.Play,
-                if (status.isPlaying) "Pause" else "Play",
-                viewModel::togglePlayPause,
-                active = true,
-            )
+            val playInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .size(width = 64.dp, height = 56.dp)
+                    .expressiveClickable(
+                        interaction = playInteraction,
+                        onClick = viewModel::togglePlayPause,
+                        restRadius = 28.dp,
+                        hoverRadius = shapes.thumb,
+                        color = c.primary,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (status.isPlaying) ExpressiveIcons.Pause else ExpressiveIcons.Play,
+                    contentDescription = tr(if (status.isPlaying) Str.Pause else Str.Play),
+                    tint = c.onPrimary,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
 
-            val muted = status.isMuted || status.volume == 0
-            PlayerIconButton(
-                if (muted) ExpressiveIcons.PlayerMute else ExpressiveIcons.PlayerVolume,
-                if (muted) "Unmute" else "Mute",
-                viewModel::toggleMute,
+            ExpressiveIconButton(
+                icon = if (status.isMuted || status.volume == 0) ExpressiveIcons.VolumeOff else ExpressiveIcons.VolumeUp,
+                contentDescription = tr(if (status.isMuted) Str.Unmute else Str.Mute),
+                onClick = viewModel::toggleMute,
+                style = ExpressiveButtonStyle.Tonal,
+                boxSize = 52.dp,
+                iconSize = 22.dp,
             )
             ExpressiveSlider(
                 value = status.volume / 100f,
                 onValueChange = { viewModel.setVolume((it * 100f).roundToInt()) },
-                modifier = Modifier.width(72.dp),
-                compact = true,
+                modifier = Modifier.width(110.dp),
             )
 
-            Text(formatTimecode(shown), style = PureTvType.dataSmall, color = c.onSurfaceVariant)
+            Text(formatTimecode(shown), style = PureTvType.data, color = c.onSurfaceVariant)
+            // Stretches Twitch muted for copyright, as a band on the bar: a silent patch
+            // then reads as the video's, not a broken player. Recomputed only when the
+            // length or the segments change, never per time tick.
+            val mutedMarks = remember(state.mutedSegments, status.durationMs) {
+                MutedStretches.onBar(state.mutedSegments, status.durationMs)
+            }
             ExpressiveSlider(
                 value = (shown.toFloat() / duration.toFloat()).coerceIn(0f, 1f),
                 onValueChange = { f -> dragMs = (f * duration).toLong() },
-                onValueChangeFinished = {
-                    dragMs?.let { viewModel.seekTo(it) }
-                    dragMs = null
-                },
+                onValueChangeFinished = { dragMs?.let { viewModel.seekTo(it) }; dragMs = null },
                 enabled = status.isSeekable,
+                marks = mutedMarks,
                 modifier = Modifier.weight(1f),
-                compact = true,
             )
-            Text(formatTimecode(status.durationMs), style = PureTvType.dataSmall, color = c.onSurfaceVariant)
-            PlayerIconButton(ExpressiveIcons.SettingsOutlined, "Playback settings", onToggleSettings, active = settingsOpen)
+            Text(formatTimecode(status.durationMs), style = PureTvType.data, color = c.onSurfaceVariant)
+
+            // A speed other than normal stays in sight, so a forgotten 2x is no mystery.
+            // Clicking it opens the menu where it is changed.
+            if (state.speed != VodSpeed.NORMAL) {
+                val speedInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .expressiveClickable(
+                            interaction = speedInteraction,
+                            onClick = onToggleSettings,
+                            restRadius = 18.dp,
+                            hoverRadius = shapes.thumb,
+                            color = c.surfaceHigh,
+                            hoverColor = c.surfaceHighest,
+                        )
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(VodSpeed.label(state.speed), style = PureTvType.data, color = c.primary)
+                }
+            }
+
+            Box(Modifier.size(56.dp).clip(shapes.pillShape).background(c.surfaceHigh)) {
+                val settingsInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .expressiveClickable(
+                            interaction = settingsInteraction,
+                            onClick = onToggleSettings,
+                            restRadius = 0.dp,
+                            hoverRadius = 0.dp,
+                            color = Color.Transparent,
+                            hoverColor = c.surfaceHighest,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        ExpressiveIcons.Settings,
+                        contentDescription = tr(Str.PlaybackSettings),
+                        tint = if (settingsOpen) c.primary else c.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * What a clip shows once it has played through: its thumbnail, dimmed, with Replay and,
+ * when Twitch knows where the clip sits in its broadcast, the way into that broadcast
+ * at that moment. [onWatchVod] is null when there is no such broadcast.
+ */
+@Composable
+private fun ClipEndCard(clip: ClipInfo, onReplay: () -> Unit, onWatchVod: (() -> Unit)?) {
+    val c = PureTvTheme.colors
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CoverImage(imageUrl = clip.thumbnailUrl, seed = clip.slug, contentDescription = null, modifier = Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)))
+        Column(
+            modifier = Modifier.padding(32.dp).fadeInOnEnter(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                clip.title.ifBlank { tr(Str.Clip) },
+                style = MaterialTheme.typography.headlineSmall,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ExpressiveButton(
+                    text = tr(Str.Replay),
+                    onClick = onReplay,
+                    style = ExpressiveButtonStyle.Filled,
+                    icon = ExpressiveIcons.Play,
+                )
+                if (onWatchVod != null) {
+                    ExpressiveButton(
+                        text = tr(Str.WatchFullVideo),
+                        onClick = onWatchVod,
+                        style = ExpressiveButtonStyle.Tonal,
+                        icon = ExpressiveIcons.OpenInNew,
+                    )
+                }
+            }
+            if (onWatchVod == null) {
+                Text(tr(Str.FullBroadcastGone), style = PureTvType.data, color = c.onSurfaceVariant)
+            }
         }
     }
 }

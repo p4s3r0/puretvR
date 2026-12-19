@@ -169,6 +169,7 @@ class LiveFollowsMonitor(
                     nowMs = clock(),
                     enabled = true,
                     watched = watched,
+                    dropsOnly = prefs.notifyOnlyDrops,
                 )
                 state = decision.nextState
                 // The state already counts these streams as announced, so a cancel arriving

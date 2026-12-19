@@ -1,28 +1,32 @@
 package com.puretv.twitch.desktop.player
 
 import com.puretv.twitch.core.audio.AudioLevelling
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.core.perf.TimingLog
-import com.puretv.twitch.desktop.platform.DisplayHdr
 import com.puretv.twitch.core.stream.LiveLatency
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import uk.co.caprica.vlcj.player.base.MediaPlayer
-import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
-import uk.co.caprica.vlcj.player.base.State
-import uk.co.caprica.vlcj.log.LogEventListener
-import uk.co.caprica.vlcj.log.NativeLog
-import uk.co.caprica.vlcj.player.embedded.EmbeddedMediaPlayer
+import com.puretv.twitch.core.vod.VodSpeed
+import com.puretv.twitch.desktop.platform.DisplayHdr
+import com.puretv.twitch.desktop.platform.WindowTransitions
 import java.awt.Component
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.awt.event.ComponentAdapter
-import java.awt.event.ComponentEvent
 import javax.swing.SwingUtilities
 import javax.swing.Timer
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import uk.co.caprica.vlcj.log.LogEventListener
+import uk.co.caprica.vlcj.log.NativeLog
+import uk.co.caprica.vlcj.player.base.MediaPlayer
+import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
+import uk.co.caprica.vlcj.player.base.State
+import uk.co.caprica.vlcj.player.embedded.EmbeddedMediaPlayer
 
 /**
  * SECTION 08.2 [CRITICAL] — wraps VLC via VLCJ for video playback.
@@ -73,6 +77,7 @@ class VlcPlayer(
         object : MediaPlayerEventAdapter() {
             override fun playing(mediaPlayer: MediaPlayer) {
                 _status.update { it.copy(isPlaying = true, isBuffering = false, error = null) }
+                if (rtx != null) RtxCrashSentinel.shared.playing(this@VlcPlayer, rtxChoice)
                 if (pauseAfterStart) {
                     // A reload of a video the viewer had paused: show it again, paused.
                     pauseAfterStart = false
@@ -84,7 +89,12 @@ class VlcPlayer(
                 // own default (~30-50% perceived) until the user first drags the slider.
                 // The audio output usually does not exist yet at this moment, so this
                 // can be dropped; timeChanged below repeats it until it sticks.
+                // A new media has a new audio output: check closely again (audit D6).
+                audioAgreed = 0
                 syncAudioLater(mediaPlayer)
+                // Each new media (or a reload on another instance) starts at the player's
+                // own rate; put the chosen speed back on it.
+                vlc { if (mediaPlayer === this@VlcPlayer.mediaPlayer) applyRate(mediaPlayer) }
             }
 
             // libVLC opened (or closed) its video output: the evidence that video, not only
@@ -102,12 +112,18 @@ class VlcPlayer(
             }
 
             override fun paused(mediaPlayer: MediaPlayer) {
+                if (pausedAtMs == null) pausedAtMs = System.currentTimeMillis()
                 pausedByUser = true
                 _status.update { it.copy(isPlaying = false) }
             }
 
             override fun stopped(mediaPlayer: MediaPlayer) {
                 _status.update { it.copy(isPlaying = false, isBuffering = false) }
+                if (rtx != null) RtxCrashSentinel.shared.stopped(this@VlcPlayer)
+            }
+
+            override fun finished(mediaPlayer: MediaPlayer) {
+                if (rtx != null) RtxCrashSentinel.shared.stopped(this@VlcPlayer)
             }
 
             override fun buffering(mediaPlayer: MediaPlayer, newCache: Float) {
@@ -115,8 +131,9 @@ class VlcPlayer(
             }
 
             override fun error(mediaPlayer: MediaPlayer) {
+                if (rtx != null) RtxCrashSentinel.shared.stopped(this@VlcPlayer)
                 pausedByUser = false
-                _status.update { it.copy(isPlaying = false, isBuffering = false, error = "Playback error — VLC reported a fault") }
+                _status.update { it.copy(isPlaying = false, isBuffering = false, error = tr(Str.VlcPlaybackError)) }
             }
 
             override fun mediaPlayerReady(mediaPlayer: MediaPlayer) {
@@ -135,7 +152,9 @@ class VlcPlayer(
                 // that output muted: measured on a live tile, VLC read back volume 0 and
                 // muted while this player held 60 and unmuted, so the tile was silent.
                 // Every new media gets a new output, so this also covers each reload.
-                syncAudioLater(mediaPlayer)
+                // Once libVLC has agreed for a while, only every AUDIO_RECHECK_TICKS-th tick
+                // asks again: two native calls at 4 Hz for a whole session was the cost (D6).
+                if (audioAgreed < AUDIO_SETTLED_TICKS || ++audioTick % AUDIO_RECHECK_TICKS == 0) syncAudioLater(mediaPlayer)
             }
 
             override fun lengthChanged(mediaPlayer: MediaPlayer, newLength: Long) {
@@ -220,14 +239,34 @@ class VlcPlayer(
     // Every two seconds while RTX Video is on: refresh the status (the stream's own size
     // changes with quality and ad breaks, and nothing else would say so), and, while HDR
     // is asked for, check the display, because Windows HDR is per display, can be switched
-    // at any time, and the window can move (one cheap user32 query). Moves to the right
-    // instance when the answer changes.
+    // at any time, and the window can move. Moves to the right instance when the answer
+    // changes. The display query (QueryDisplayConfig) runs on [hdrProbe], never the UI
+    // thread, and not at all while a window is going in or out of fullscreen: its answer
+    // would describe a window halfway there, and an instance switch then is the last thing
+    // the GPU needs.
     private val hdrWatch = Timer(2_000) {
         val support = rtx ?: return@Timer
-        if (released || attachedComponent == null || !support.wanted().any && !rtxChoice.any) return@Timer
+        val component = attachedComponent
+        if (released || component == null || !support.wanted().any && !rtxChoice.any) return@Timer
+        if (WindowTransitions.anyMoving) return@Timer
         refreshRtxStatus()
-        if ((support.wanted().hdr || rtxChoice.hdr) && !switchPending && desiredKey() != key) moveToWantedEngine()
+        if (!(support.wanted().hdr || rtxChoice.hdr) || switchPending || !hdrProbing.compareAndSet(false, true)) return@Timer
+        runCatching {
+            hdrProbe.execute {
+                try {
+                    val want = desiredKey(component)
+                    // moveToWantedEngine asks again (off the UI thread) before it moves.
+                    if (want != key) SwingUtilities.invokeLater {
+                        if (!released && !switchPending && !WindowTransitions.anyMoving) moveToWantedEngine()
+                    }
+                } finally {
+                    hdrProbing.set(false)
+                }
+            }
+        }.onFailure { hdrProbing.set(false) }
     }
+
+    private val hdrProbing = java.util.concurrent.atomic.AtomicBoolean(false)
 
     // Set by release(): an instance switch still on its way must not make a new player.
     @Volatile private var released = false
@@ -245,6 +284,12 @@ class VlcPlayer(
     override val isAvailable: Boolean get() = mediaPlayer != null
 
     private var currentUrl: String? = null
+
+    // Tags this player's proxy URLs (see LocalStreamProxy.forPlayer).
+    private val playerId = nextPlayerId.incrementAndGet()
+
+    // How far back from the end of the playlist the current live stream was started (for the stats overlay).
+    @Volatile private var liveStartOffsetMs: Long? = null
 
     // Per-media options for currentUrl, replayed whenever it is (re)started.
     @Volatile private var currentOptions: Array<String> = emptyArray()
@@ -353,9 +398,32 @@ class VlcPlayer(
     override fun play(streamUrl: String, lowLatency: Boolean) {
         // VLC starts a live HLS stream 15 s back from the end of the playlist by
         // default; low latency starts it LiveLatency.VLC_LIVE_DELAY_MS back.
+        liveStartOffsetMs = if (lowLatency) LiveLatency.VLC_LIVE_DELAY_MS else LiveLatency.VLC_DEFAULT_LIVE_DELAY_MS
         val options = if (lowLatency) arrayOf(":adaptive-livedelay=${LiveLatency.VLC_LIVE_DELAY_MS}") else emptyArray()
         isVod = false
+        speed = VodSpeed.NORMAL
         start(streamUrl, options)
+    }
+
+    // Opened at the place with :start-time, so nothing has to wait for the media to be seekable.
+    override fun playAt(streamUrl: String, startMs: Long) {
+        isVod = false
+        speed = VodSpeed.NORMAL
+        start(streamUrl, VodPlayback.startOptions(startMs))
+    }
+
+    // The speed the viewer picked for this video; every new play goes back to 1x.
+    @Volatile private var speed = VodSpeed.NORMAL
+
+    override fun setSpeed(speed: Float) {
+        this.speed = VodSpeed.coerce(speed)
+        val mp = mediaPlayer ?: return
+        vlc { if (mp === mediaPlayer) applyRate(mp) }
+    }
+
+    /** Sets libVLC's rate to [speed] when it differs. Worker thread only. */
+    private fun applyRate(mp: MediaPlayer) {
+        runCatching { if (mp.status().rate() != speed) mp.controls().setRate(speed) }
     }
 
     /**
@@ -365,6 +433,7 @@ class VlcPlayer(
      */
     fun playVod(videoUrl: String, startMs: Long, keepPaused: Boolean = false) {
         isVod = true
+        speed = VodSpeed.NORMAL
         lastGoodMs = startMs.coerceAtLeast(0)
         pauseAfterStart = keepPaused
         _status.update { it.copy(positionMs = lastGoodMs) }
@@ -383,12 +452,22 @@ class VlcPlayer(
         private set
     @Volatile private var pauseAfterStart = false
 
+    // When the current pause began (null while playing), so a long pause on a live stream
+    // resumes at the live edge instead of where the window has moved on from (see LiveResume).
+    @Volatile private var pausedAtMs: Long? = null
+
     /** The per-media options for starting [currentUrl] again: a live stream as it was, a past video where it is now. */
     private fun optionsToReplay(): Array<String> =
         if (isVod) VodPlayback.startOptions(lastGoodMs) else currentOptions
 
-    private fun start(streamUrl: String, options: Array<String>) {
+    private fun start(requestedUrl: String, options: Array<String>) {
         if (mediaPlayer == null) return
+        pausedAtMs = null // a new stream starts unpaused
+        // Tagged with this player, so its leaving below releases only its own held segments.
+        val streamUrl = LocalStreamProxy.forPlayer(requestedUrl, playerId)
+        // libVLC stops the old media before opening this one and waits on its open
+        // segment request, which the proxy may be holding (low latency): let it go.
+        LocalStreamProxy.playerLeaving(currentUrl)
         currentUrl = streamUrl
         currentOptions = options
         _status.update { it.copy(isBuffering = true, error = null) }
@@ -430,6 +509,9 @@ class VlcPlayer(
      */
     private fun playOnWorker(mp: EmbeddedMediaPlayer, url: String, options: Array<String>, failure: String) {
         if (mp !== mediaPlayer) return
+        // libVLC hands the player's rate to the next media: a live stream after a 2x video
+        // would start at 2x until the playing event set it back.
+        applyRate(mp)
         runCatching { mp.media().play(url, *options) }.onFailure { e ->
             if (e is IllegalStateException) {
                 SwingUtilities.invokeLater { if (mediaPlayer === mp) attachedComponent = null }
@@ -441,6 +523,7 @@ class VlcPlayer(
 
     override fun pause() {
         val mp = mediaPlayer ?: return
+        pausedAtMs = System.currentTimeMillis()
         vlc { if (mp === mediaPlayer && mp.status().state() == State.PLAYING) mp.controls().pause() }
     }
 
@@ -474,9 +557,16 @@ class VlcPlayer(
         val options = if (isVod) {
             VodPlayback.startOptions(VodPlayback.replayStartMs(lastGoodMs, _status.value.durationMs))
         } else currentOptions
+        // A live stream paused for long has moved on: start again at the live edge (LiveResume).
+        // Live is what came through the proxy's /stream route: past broadcasts and clips play
+        // by play() too, so isVod alone does not say.
+        val live = !isVod && LocalStreamProxy.channelOfStreamUrl(url) != null
+        val restart = LiveResume.restartAtLiveEdge(live, pausedAtMs, System.currentTimeMillis())
+        pausedAtMs = null
+        if (restart) LocalStreamProxy.playerLeaving(url)
         vlc {
             if (mp !== mediaPlayer) return@vlc
-            if (mp.status().state() == State.PAUSED) mp.controls().play()
+            if (mp.status().state() == State.PAUSED && !restart) mp.controls().play()
             else if (url != null) {
                 pauseAfterStart = false
                 playOnWorker(mp, url, options, "Playback start failed")
@@ -490,6 +580,9 @@ class VlcPlayer(
 
     override fun stop() {
         val mp = mediaPlayer ?: return
+        // libVLC's stop waits on the open segment request, which the proxy may be
+        // holding for low latency; without this a stream switch could wait seconds.
+        LocalStreamProxy.playerLeaving(currentUrl)
         currentUrl = null
         vlc {
             // Moved to another instance meanwhile: retire() already stopped and freed this one.
@@ -498,6 +591,7 @@ class VlcPlayer(
             mp.controls().stop()
             // libVLC's stop waits for the stream's threads (on this worker, not the UI thread).
             TimingLog.log("player.stop", (System.nanoTime() - started) / 1_000_000, if (rtxChoice.any) "rtx" else "standard")
+            if (rtx != null) RtxCrashSentinel.shared.stopped(this)
         }
     }
 
@@ -519,6 +613,10 @@ class VlcPlayer(
     }
 
     /** Toggles mute, remembering the pre-mute level so unmute restores it. */
+    override fun reapplyVolume() {
+        mediaPlayer?.let { syncAudioLater(it) }
+    }
+
     override fun toggleMute() = synchronized(audioLock) {
         val mp = mediaPlayer ?: return@synchronized
         val next = applyMuteToggle(VolumeState(_status.value.volume, _status.value.isMuted, preMuteVolume))
@@ -530,7 +628,8 @@ class VlcPlayer(
     override fun release() {
         released = true
         engines.unfollow(normalizerFollower)
-        SwingUtilities.invokeLater { hdrWatch.stop(); remeasureTimer.stop() }
+        if (rtx != null) RtxCrashSentinel.shared.stopped(this)
+        SwingUtilities.invokeLater { hdrWatch.stop(); remeasureTimer.stop(); stopFollowingTransitions() }
         val mp = mediaPlayer
         // Only this player's own media player; libVLC belongs to the engine. Queued behind
         // anything still pending for it, then the worker ends (see awaitAllReleased).
@@ -614,6 +713,9 @@ class VlcPlayer(
             return
         }
         val old = mediaPlayer
+        // The old player is stopped below without telling its listener; the new one notes
+        // RTX Video again when it plays.
+        if (rtx != null) RtxCrashSentinel.shared.stopped(this)
         key = wanted
         engine = next
         mediaPlayer = fresh
@@ -692,14 +794,42 @@ class VlcPlayer(
 
     // The drawn size changes the Super Resolution verdict (it only works when enlarging),
     // and VLC's RTX output needs a nudge once the size settles (see [remeasureVideo]).
+    // A fullscreen change resizes the video several times within a frame or two; each
+    // remeasure rebuilds RTX Video's upscaler, so while a window is changing they are only
+    // noted, and one runs after it settles (see [settledListener]).
     private val resizeListener = object : ComponentAdapter() {
         override fun componentResized(e: ComponentEvent) {
+            val c = e.component
+            if (c.width != remeasuredSize?.width || c.height != remeasuredSize?.height) resizedSinceRemeasure = true
+            if (WindowTransitions.anyMoving) {
+                resizedWhileMoving = true
+                remeasureTimer.stop()
+                return
+            }
             refreshRtxStatus()
             if (rtxChoice.any) remeasureTimer.restart()
         }
     }
 
+    private var resizedWhileMoving = false
+
+    private val settledListener: (java.awt.Window) -> Unit = {
+        if (resizedWhileMoving && !WindowTransitions.anyMoving && !released) {
+            resizedWhileMoving = false
+            refreshRtxStatus()
+            if (rtxChoice.any) remeasureTimer.restart()
+        }
+    }
+    private val stopFollowingTransitions: () -> Unit =
+        if (rtx != null) WindowTransitions.onSettled(settledListener) else ({})
+
     private val remeasureTimer = Timer(300) { remeasureVideo() }.apply { isRepeats = false }
+
+    // The area the last remeasure was for and the media player it was on, and whether the
+    // area has been any other size since (VLC may have followed it there).
+    private var remeasuredSize: java.awt.Dimension? = null
+    private var remeasuredOn: EmbeddedMediaPlayer? = null
+    private var resizedSinceRemeasure = false
 
     /**
      * Makes VLC measure its window again. With Super Resolution or RTX HDR, VLC 3.0.24
@@ -712,8 +842,15 @@ class VlcPlayer(
      * screen changes shape, and the frame is redrawn at the window's real size. UI thread.
      */
     private fun remeasureVideo() {
-        if (released || !rtxChoice.any) return
+        if (released || !rtxChoice.any || WindowTransitions.anyMoving) return
         val mp = mediaPlayer ?: return
+        // Only when the area was some other size since the last remeasure on this player:
+        // resize events that never changed it need no rebuilt upscaler.
+        val component = attachedComponent ?: return
+        if (mp === remeasuredOn && !resizedSinceRemeasure) return
+        remeasuredOn = mp
+        remeasuredSize = java.awt.Dimension(component.width, component.height)
+        resizedSinceRemeasure = false
         vlc {
             if (mp !== mediaPlayer) return@vlc
             val size = mp.video().videoDimension() ?: return@vlc
@@ -811,6 +948,8 @@ class VlcPlayer(
                 outputWidth = outW,
                 outputHeight = outH,
                 picturesLost = stats?.picturesLost() ?: 0,
+                liveEdgeAgeMs = LocalStreamProxy.liveEdgeAgeMs(playerId),
+                startOffsetMs = liveStartOffsetMs,
             )
             // Every marquee setting change makes VLC rebuild its overlay filter: change only
             // what differs, and switch it on once per player.
@@ -857,18 +996,40 @@ class VlcPlayer(
 
     private fun syncAudio(mp: MediaPlayer) = synchronized(audioLock) {
         val s = _status.value
-        val want = if (s.isMuted) 0 else s.volume
+        val want = if (s.isMuted) 0 else engines.engineVolume(s.volume)
         runCatching {
             val audio = mp.audio()
-            if (audio.volume() != want) audio.setVolume(want)
-            if (!s.isMuted && audio.isMute) audio.setMute(false)
+            val volumeOff = audio.volume() != want
+            val muteOff = !s.isMuted && audio.isMute
+            if (volumeOff) audio.setVolume(want)
+            if (muteOff) audio.setMute(false)
+            // Counts readbacks that already agreed; any disagreement starts the count over.
+            audioAgreed = if (volumeOff || muteOff) 0 else audioAgreed + 1
         }
     }
 
+    // Consecutive syncAudio readbacks where libVLC already matched, and time ticks seen since
+    // (see timeChanged). Reset when new media starts.
+    @Volatile private var audioAgreed = 0
+    @Volatile private var audioTick = 0
+
 
     companion object {
+        private val nextPlayerId = java.util.concurrent.atomic.AtomicInteger(0)
+
+        /** Agreeing readbacks (about two seconds of time ticks) before the check backs off. */
+        private const val AUDIO_SETTLED_TICKS = 8
+
+        /** Once settled, every this many time ticks (about five seconds) it checks again. */
+        private const val AUDIO_RECHECK_TICKS = 20
+
         // Every player's worker, so shutdown can wait for them before libVLC itself goes.
         private val workers: MutableSet<ExecutorService> = ConcurrentHashMap.newKeySet()
+
+        // Where the HDR watcher asks Windows about the displays (see hdrWatch).
+        private val hdrProbe: ExecutorService = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "vlc-hdr-probe").apply { isDaemon = true }
+        }
 
         /**
          * Waits up to [timeoutMs] for every released player's queued libVLC work (its last

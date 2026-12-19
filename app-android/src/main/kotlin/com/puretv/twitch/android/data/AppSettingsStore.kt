@@ -7,13 +7,16 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.puretv.twitch.core.di.TokenHolder
+import com.puretv.twitch.core.audio.AudioBoost
 import com.puretv.twitch.core.audio.AudioLevelling
 import com.puretv.twitch.core.model.AppSettings
 import com.puretv.twitch.core.model.CategorySort
+import com.puretv.twitch.core.vod.VodSpeed
 import com.puretv.twitch.core.session.SessionState
 import com.puretv.twitch.core.session.deriveSessionState
 import kotlinx.coroutines.flow.Flow
@@ -71,6 +74,8 @@ class AppSettingsStore(
         val COMPACT_MODE = booleanPreferencesKey("compact_mode")
         val BACKGROUND_PLAY = booleanPreferencesKey("background_play")
         val PIP_ON_LEAVE = booleanPreferencesKey("pip_on_leave")
+        val MINI_PLAYER_ON_LEAVE = booleanPreferencesKey("mini_player_on_leave")
+        val LANGUAGE = stringPreferencesKey("language")
         val AUDIO_ONLY_IN_BACKGROUND = booleanPreferencesKey("audio_only_in_background")
 
         // Go-live alerts.
@@ -80,12 +85,17 @@ class AppSettingsStore(
         // Audio normalizer (Wave 4).
         val AUDIO_NORMALIZER = booleanPreferencesKey("audio_normalizer")
         val AUDIO_LEVELLING = stringPreferencesKey("audio_levelling")
+        val AUDIO_BOOST = intPreferencesKey("audio_boost_percent")
 
         // Browse order (issue #41).
         val BROWSE_SORT = stringPreferencesKey("browse_sort")
 
+        // Past broadcast playback speed.
+        val VOD_PLAYBACK_SPEED = floatPreferencesKey("vod_playback_speed")
+
         // Per-channel go-live alerts: the channels the viewer turned the bell on for.
         val NOTIFY_CHANNELS = stringSetPreferencesKey("notify_channels")
+        val NOTIFY_ONLY_DROPS = booleanPreferencesKey("notify_only_drops")
         val PER_CHANNEL_NOTE_DISMISSED = booleanPreferencesKey("per_channel_note_dismissed")
 
         // Brightness / volume swipes on the player (issue #46).
@@ -144,6 +154,8 @@ class AppSettingsStore(
             compactMode = prefs[Keys.COMPACT_MODE] ?: false,
             backgroundPlay = prefs[Keys.BACKGROUND_PLAY] ?: AppSettings().backgroundPlay,
             pipOnLeave = prefs[Keys.PIP_ON_LEAVE] ?: AppSettings().pipOnLeave,
+            miniPlayerOnLeave = prefs[Keys.MINI_PLAYER_ON_LEAVE] ?: AppSettings().miniPlayerOnLeave,
+            language = prefs[Keys.LANGUAGE] ?: AppSettings().language,
             audioOnlyInBackground = prefs[Keys.AUDIO_ONLY_IN_BACKGROUND] ?: AppSettings().audioOnlyInBackground,
             liveNotifications = prefs[Keys.LIVE_NOTIFICATIONS] ?: AppSettings().liveNotifications,
             notifyMutedLogins = prefs[Keys.NOTIFY_MUTED_LOGINS] ?: emptySet(),
@@ -153,9 +165,12 @@ class AppSettingsStore(
             // Audio normalizer (Wave 4).
             audioNormalizer = prefs[Keys.AUDIO_NORMALIZER] ?: AppSettings().audioNormalizer,
             audioLevelling = AudioLevelling.parse(prefs[Keys.AUDIO_LEVELLING]),
+            audioBoostPercent = AudioBoost.clamp(prefs[Keys.AUDIO_BOOST] ?: AudioBoost.OFF),
             browseSort = CategorySort.parse(prefs[Keys.BROWSE_SORT]),
+            vodPlaybackSpeed = VodSpeed.coerce(prefs[Keys.VOD_PLAYBACK_SPEED] ?: AppSettings().vodPlaybackSpeed),
             // Per-channel go-live alerts.
             notifyChannels = prefs[Keys.NOTIFY_CHANNELS] ?: emptySet(),
+            notifyOnlyDrops = prefs[Keys.NOTIFY_ONLY_DROPS] ?: false,
             perChannelNoteDismissed = prefs[Keys.PER_CHANNEL_NOTE_DISMISSED] ?: false,
             playerSwipeGestures = prefs[Keys.PLAYER_SWIPE_GESTURES] ?: AppSettings().playerSwipeGestures,
         )
@@ -204,15 +219,20 @@ class AppSettingsStore(
             prefs[Keys.COMPACT_MODE] = next.compactMode
             prefs[Keys.BACKGROUND_PLAY] = next.backgroundPlay
             prefs[Keys.PIP_ON_LEAVE] = next.pipOnLeave
+            prefs[Keys.MINI_PLAYER_ON_LEAVE] = next.miniPlayerOnLeave
+            prefs[Keys.LANGUAGE] = next.language
             prefs[Keys.AUDIO_ONLY_IN_BACKGROUND] = next.audioOnlyInBackground
             prefs[Keys.LIVE_NOTIFICATIONS] = next.liveNotifications
             prefs[Keys.NOTIFY_MUTED_LOGINS] = next.notifyMutedLogins.mapTo(HashSet()) { it.lowercase() }
             // Audio normalizer (Wave 4).
             prefs[Keys.AUDIO_NORMALIZER] = next.audioNormalizer
             prefs[Keys.AUDIO_LEVELLING] = next.audioLevelling.key
+            prefs[Keys.AUDIO_BOOST] = AudioBoost.clamp(next.audioBoostPercent)
             prefs[Keys.BROWSE_SORT] = next.browseSort.key
+            prefs[Keys.VOD_PLAYBACK_SPEED] = VodSpeed.coerce(next.vodPlaybackSpeed)
             // Per-channel go-live alerts.
             prefs[Keys.NOTIFY_CHANNELS] = next.notifyChannels.mapTo(HashSet()) { it.lowercase() }
+            prefs[Keys.NOTIFY_ONLY_DROPS] = next.notifyOnlyDrops
             prefs[Keys.PER_CHANNEL_NOTE_DISMISSED] = next.perChannelNoteDismissed
             prefs[Keys.PLAYER_SWIPE_GESTURES] = next.playerSwipeGestures
         }

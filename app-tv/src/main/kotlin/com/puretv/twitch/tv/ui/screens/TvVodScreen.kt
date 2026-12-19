@@ -10,10 +10,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
-import com.puretv.twitch.tv.ui.theme.LocalReducedMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,11 +35,16 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -67,18 +68,26 @@ import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
+import com.puretv.twitch.core.model.MutedSegment
 import com.puretv.twitch.core.stream.Storyboard
+import com.puretv.twitch.core.vod.MutedStretches
 import com.puretv.twitch.core.vod.VodFormat
 import com.puretv.twitch.core.vod.VodScrub
+import com.puretv.twitch.core.vod.VodSpeed
 import com.puretv.twitch.tv.player.TvPlayer
 import com.puretv.twitch.tv.ui.TvVodViewModel
 import com.puretv.twitch.tv.ui.VodLaunch
 import com.puretv.twitch.tv.ui.components.ExpressiveIcons
 import com.puretv.twitch.tv.ui.components.StoryboardPreview
-import com.puretv.twitch.tv.ui.components.TvChatOverlay
 import com.puretv.twitch.tv.ui.components.TvButtonStyle
+import com.puretv.twitch.tv.ui.components.TvChatOverlay
 import com.puretv.twitch.tv.ui.components.TvExpressiveButton
+import com.puretv.twitch.tv.ui.components.TvFilterChip
 import com.puretv.twitch.tv.ui.components.TvVideoSurface
+import com.puretv.twitch.tv.ui.fullVideoLaunch
+import com.puretv.twitch.tv.ui.theme.LocalReducedMotion
 import com.puretv.twitch.tv.ui.theme.PureTvTvMotion
 import com.puretv.twitch.tv.ui.theme.PureTvTvTheme
 import com.puretv.twitch.tv.ui.theme.PureTvTvType
@@ -93,6 +102,7 @@ import org.koin.core.parameter.parametersOf
  *
  *   OK / Play-Pause   play or pause (with a scrub pending, jump there now)
  *   Left / Right      move a pending position 10 s, faster while held
+ *   Down              open the speed row (with chat hidden); BACK closes it
  *   Rewind / FF       move it 60 s
  *   BACK              cancel a pending scrub first, then leave
  *
@@ -105,6 +115,8 @@ import org.koin.core.parameter.parametersOf
 fun TvVodScreen(
     launch: VodLaunch,
     onBack: () -> Unit,
+    // A clip's "Watch full video at this moment": its broadcast, from where the clip starts.
+    onOpenVod: (VodLaunch) -> Unit = {},
     viewModel: TvVodViewModel = koinViewModel(parameters = { parametersOf(launch) }),
 ) {
     val state by viewModel.state.collectAsState()
@@ -118,11 +130,18 @@ fun TvVodScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var lastInputAt by remember { mutableLongStateOf(0L) }
     var isPlaying by remember { mutableStateOf(player.isPlaying) }
+    // Media3 says when a file has played through; for a clip that brings up its end card.
+    var ended by remember { mutableStateOf(false) }
+    val clipEnded = launch.isClip && ended && state.error == null
+    val replayFocusRequester = remember { FocusRequester() }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     // Where Left/Right/FF/RW have moved to; the seek fires after the keys settle.
     var pendingMs by remember { mutableStateOf<Long?>(null) }
     var chatVisible by remember { mutableStateOf(false) }
+    // The speed chips under the bar, picked with the D-pad while open.
+    var speedOpen by remember { mutableStateOf(false) }
+    val speedFocusRequester = remember { FocusRequester() }
     val chatMessages by viewModel.chatMessages.collectAsState()
 
     // The chat replay follows the playback position. Polled once a second, and
@@ -167,11 +186,20 @@ fun TvVodScreen(
         runCatching { if (offerShown) resumeFocusRequester.requestFocus() else rootFocusRequester.requestFocus() }
     }
 
+    // The speed row takes focus on the current speed while open and hands the
+    // remote back to the root when it closes. One frame first: the chips only
+    // exist once the bar has composed them.
+    LaunchedEffect(speedOpen) {
+        if (speedOpen) controlsVisible = true
+        withFrameNanos { }
+        runCatching { if (speedOpen) speedFocusRequester.requestFocus() else rootFocusRequester.requestFocus() }
+    }
+
     // Auto-hide 3 s after the last key, but never while paused or mid-scrub.
-    LaunchedEffect(lastInputAt, isPlaying, pendingMs == null) {
+    LaunchedEffect(lastInputAt, isPlaying, pendingMs == null, speedOpen) {
         if (lastInputAt == 0L) return@LaunchedEffect
         controlsVisible = true
-        if (!isPlaying || pendingMs != null) return@LaunchedEffect
+        if (!isPlaying || pendingMs != null || speedOpen) return@LaunchedEffect
         delay(CONTROLS_TIMEOUT_MS)
         controlsVisible = false
     }
@@ -197,8 +225,21 @@ fun TvVodScreen(
     DisposableEffect(player) {
         val window = context.findActivity()?.window
         val listener = object : Player.Listener {
+            // The button offers Pause while playing or buffering towards it (not by
+            // isPlaying, which is false while buffering: the button showed Play then).
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(
+                        Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                        Player.EVENT_PLAYBACK_STATE_CHANGED,
+                        Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED,
+                    )
+                ) {
+                    isPlaying = tvPlayer.showsPause(player)
+                    ended = player.playbackState == Player.STATE_ENDED
+                }
+            }
+
             override fun onIsPlayingChanged(nowPlaying: Boolean) {
-                isPlaying = nowPlaying
                 // Screen-on only while actually playing, so a paused video lets
                 // the TV's screensaver in, as on the live screen.
                 if (nowPlaying) {
@@ -210,6 +251,7 @@ fun TvVodScreen(
         }
         player.addListener(listener)
         listener.onIsPlayingChanged(player.isPlaying)
+        isPlaying = tvPlayer.showsPause(player)
         // No stop here: the view model stops the player after reading where the
         // viewer got to.
         onDispose {
@@ -235,7 +277,11 @@ fun TvVodScreen(
                 // BACK never counts as activity (see TvStreamScreen): a pending
                 // scrub is cancelled first, then the screen is left.
                 if (event.key == Key.Back) {
-                    if (pendingMs != null) pendingMs = null else onBack()
+                    when {
+                        speedOpen -> speedOpen = false
+                        pendingMs != null -> pendingMs = null
+                        else -> onBack()
+                    }
                     return@onKeyEvent true
                 }
 
@@ -253,13 +299,21 @@ fun TvVodScreen(
 
                 // While the offer is up, the two buttons use the D-pad and OK themselves.
                 if (offer != null) return@onKeyEvent false
+                // The end card's buttons take the D-pad and OK the same way.
+                if (clipEnded) return@onKeyEvent false
+                // The open speed row moves focus and picks with the D-pad and OK itself.
+                if (speedOpen) return@onKeyEvent false
 
                 when (event.key) {
                     Key.DirectionRight -> { scrub(VodScrub.stepFor(event.nativeKeyEvent.repeatCount)); true }
                     Key.DirectionLeft -> { scrub(-VodScrub.stepFor(event.nativeKeyEvent.repeatCount)); true }
-                    Key.DirectionUp -> { if (!chatVisible) { chatVisible = true; true } else false }
-                    Key.DirectionDown -> { if (chatVisible) { chatVisible = false; true } else false }
-                    Key.Menu -> { chatVisible = !chatVisible; true }
+                    // A clip has no chat replay to show.
+                    Key.DirectionUp -> { if (!launch.isClip && !chatVisible) { chatVisible = true; true } else false }
+                    Key.DirectionDown -> {
+                        if (chatVisible) chatVisible = false else speedOpen = true
+                        true
+                    }
+                    Key.Menu -> { if (launch.isClip) false else { chatVisible = !chatVisible; true } }
                     Key.MediaFastForward -> { scrub(VodScrub.JUMP_MS); true }
                     Key.MediaRewind -> { scrub(-VodScrub.JUMP_MS); true }
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause -> {
@@ -270,7 +324,7 @@ fun TvVodScreen(
                             pendingMs = null
                         } else {
                             tvPlayer.togglePlayPause()
-                            isPlaying = player.isPlaying
+                            isPlaying = tvPlayer.showsPause()
                         }
                         true
                     }
@@ -314,7 +368,7 @@ fun TvVodScreen(
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = if (lastError[0].second) "Press OK or BACK to go back." else "Press OK to try again, or BACK to go back.",
+                    text = tr(if (lastError[0].second) Str.TvPressOkOrBack else Str.TvPressOkRetryOrBack),
                     style = MaterialTheme.typography.bodyMedium,
                     color = PureTvTvTheme.colors.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -340,34 +394,99 @@ fun TvVodScreen(
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 TvExpressiveButton(
-                    text = "Resume from ${VodFormat.timecode(lastOffer[0])}",
+                    text = tr(Str.ResumeFromPlain, "time" to VodFormat.timecode(lastOffer[0])),
                     // Answered once: the buttons stay on screen while they animate away.
                     onClick = { if (offer != null) viewModel.resume() },
                     style = TvButtonStyle.Filled,
                     modifier = Modifier.focusRequester(resumeFocusRequester),
                 )
                 TvExpressiveButton(
-                    text = "Start over",
+                    text = tr(Str.StartOver),
                     onClick = { if (offer != null) viewModel.startOver() },
                     style = TvButtonStyle.Tonal,
                 )
             }
         }
 
+        // A clip that played through: Replay, focused so OK plays it again, and the way
+        // into its broadcast at that moment when Twitch still has it.
         AnimatedVisibility(
-            visible = error == null && (controlsVisible || pendingMs != null),
+            visible = clipEnded,
+            enter = PureTvTvMotion.BannerEnter,
+            exit = PureTvTvMotion.BannerExit,
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            val full = state.clip?.fullVideoLaunch()
+            Column(
+                modifier = Modifier
+                    .clip(PureTvTvTheme.shapes.cardShape)
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    TvExpressiveButton(
+                        text = tr(Str.Replay),
+                        onClick = { if (clipEnded) viewModel.replayClip() },
+                        style = TvButtonStyle.Filled,
+                        icon = ExpressiveIcons.Play,
+                        modifier = Modifier.focusRequester(replayFocusRequester),
+                    )
+                    if (full != null) {
+                        TvExpressiveButton(
+                            text = tr(Str.WatchFullVideo),
+                            onClick = { if (clipEnded) onOpenVod(full) },
+                            style = TvButtonStyle.Tonal,
+                        )
+                    }
+                }
+                if (full == null) {
+                    Text(
+                        text = tr(Str.FullBroadcastGone),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = PureTvTvTheme.colors.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        // The card takes focus while it shows and hands the remote back to the root after.
+        LaunchedEffect(clipEnded) {
+            withFrameNanos { }
+            runCatching { if (clipEnded) replayFocusRequester.requestFocus() else rootFocusRequester.requestFocus() }
+        }
+
+        AnimatedVisibility(
+            visible = error == null && (controlsVisible || pendingMs != null || speedOpen),
             enter = PureTvTvMotion.ControlsEnter,
             exit = PureTvTvMotion.ControlsExit,
             modifier = Modifier.fillMaxSize(),
         ) {
             VodBar(
-                title = launch.title.ifBlank { "Past broadcast" },
-                channel = launch.channelLogin,
+                title = when {
+                    launch.isClip -> (state.clip?.title ?: launch.title).ifBlank { tr(Str.Clip) }
+                    else -> launch.title.ifBlank { state.videoTitle ?: tr(Str.HistoryUntitledVideo) }
+                },
+                // A clip names its channel and who clipped it.
+                channel = state.clip?.let { clip ->
+                    listOfNotNull(
+                        clip.broadcasterName.ifBlank { clip.broadcasterLogin }.takeIf { it.isNotBlank() },
+                        clip.creatorName.takeIf { it.isNotBlank() }?.let { tr(Str.ClippedBy, "name" to it) },
+                    ).joinToString("  ·  ")
+                } ?: launch.channelLogin,
                 isPlaying = isPlaying,
                 positionMs = positionMs,
                 durationMs = durationMs,
                 pendingMs = pendingMs,
                 storyboard = state.storyboard,
+                mutedSegments = state.mutedSegments,
+                speed = state.speed,
+                speedOpen = speedOpen,
+                speedFocusRequester = speedFocusRequester,
+                onSelectSpeed = { picked ->
+                    viewModel.setSpeed(picked)
+                    speedOpen = false
+                },
             )
         }
     }
@@ -383,6 +502,11 @@ private fun VodBar(
     durationMs: Long,
     pendingMs: Long?,
     storyboard: Storyboard?,
+    mutedSegments: List<MutedSegment>,
+    speed: Float,
+    speedOpen: Boolean,
+    speedFocusRequester: FocusRequester,
+    onSelectSpeed: (Float) -> Unit,
 ) {
     val c = PureTvTvTheme.colors
     Box(modifier = Modifier.fillMaxSize()) {
@@ -410,7 +534,7 @@ private fun VodBar(
                 ) { playing ->
                     Icon(
                         imageVector = if (playing) ExpressiveIcons.Pause else ExpressiveIcons.Play,
-                        contentDescription = if (playing) "Playing" else "Paused",
+                        contentDescription = tr(if (playing) Str.Playing else Str.Paused),
                         tint = Color.White,
                         modifier = Modifier.size(36.dp),
                     )
@@ -427,22 +551,42 @@ private fun VodBar(
                 }
                 if (pendingMs != null) {
                     Text(
-                        text = "Jump to ${VodFormat.timecode(pendingMs)}",
+                        text = tr(Str.JumpTo, "time" to VodFormat.timecode(pendingMs)),
                         style = PureTvTvType.data,
                         color = c.primary,
                     )
                 }
             }
-            ProgressTrack(positionMs = positionMs, durationMs = durationMs, pendingMs = pendingMs)
+            ProgressTrack(positionMs = positionMs, durationMs = durationMs, pendingMs = pendingMs, mutedSegments = mutedSegments)
+            if (speedOpen) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    VodSpeed.OPTIONS.forEach { option ->
+                        TvFilterChip(
+                            label = VodSpeed.label(option),
+                            selected = option == speed,
+                            onClick = { onSelectSpeed(option) },
+                            modifier = if (option == speed) Modifier.focusRequester(speedFocusRequester) else Modifier,
+                        )
+                    }
+                }
+            }
             Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "${VodFormat.timecode(positionMs)} / ${VodFormat.timecode(durationMs)}",
                     style = PureTvTvType.data,
                     color = Color.White,
                 )
+                // A non-normal speed stays in sight, so a forgotten 2x isn't a mystery.
+                if (speed != VodSpeed.NORMAL) {
+                    Text(
+                        text = "  ${VodSpeed.label(speed)}",
+                        style = PureTvTvType.data,
+                        color = c.primary,
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = "Left and right to skip, OK to pause, up for chat",
+                    text = tr(if (speedOpen) Str.TvVodSpeedHint else Str.TvVodControlsHint),
                     style = PureTvTvType.data,
                     color = Color.White.copy(alpha = 0.6f),
                 )
@@ -451,9 +595,13 @@ private fun VodBar(
     }
 }
 
-/** The played part in white, the pending scrub as a marker in the accent colour. */
+/**
+ * The played part in white, the pending scrub as a marker in the accent colour,
+ * and the stretches Twitch muted for copyright as a thin band along the bottom
+ * (display only), so a silent patch isn't mistaken for a fault.
+ */
 @Composable
-private fun ProgressTrack(positionMs: Long, durationMs: Long, pendingMs: Long?) {
+private fun ProgressTrack(positionMs: Long, durationMs: Long, pendingMs: Long?, mutedSegments: List<MutedSegment>) {
     val c = PureTvTvTheme.colors
     fun fraction(ms: Long): Float = if (durationMs > 0) (ms.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(14.dp), contentAlignment = Alignment.CenterStart) {
@@ -481,6 +629,26 @@ private fun ProgressTrack(positionMs: Long, durationMs: Long, pendingMs: Long?) 
                     drawRoundRect(Color.White, size = Size(size.width * played.value, size.height), cornerRadius = r)
                 },
         )
+        val muted = remember(mutedSegments, durationMs) { MutedStretches.onBar(mutedSegments, durationMs) }
+        if (muted.isNotEmpty()) {
+            val mutedColor = c.tertiary.copy(alpha = 0.9f)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .drawBehind {
+                        // The bottom half of the track, so the played white still reads above it.
+                        val band = size.height / 2f
+                        muted.forEach { s ->
+                            drawRect(
+                                color = mutedColor,
+                                topLeft = Offset(size.width * s.start, size.height - band),
+                                size = Size(size.width * (s.end - s.start), band),
+                            )
+                        }
+                    },
+            )
+        }
         if (pendingMs != null) {
             Box(
                 Modifier

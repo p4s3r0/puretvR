@@ -1,10 +1,5 @@
 package com.puretv.twitch.desktop.ui.components
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,36 +21,43 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -63,25 +65,28 @@ import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.puretv.twitch.core.adblock.AdBlockStatus
+import com.puretv.twitch.core.adblock.AdPodTiming
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.delay
+import com.puretv.twitch.core.chat.BadgeIndex
+import com.puretv.twitch.core.chat.canReplyTo
+import com.puretv.twitch.core.chat.mentionNameFor
+import com.puretv.twitch.core.emotes.SevenTvPaint
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.core.model.ChatMessage
 import com.puretv.twitch.core.model.EmoteLayer
 import com.puretv.twitch.core.model.MessagePart
 import com.puretv.twitch.desktop.ui.chat.LocalChatAppearance
+import com.puretv.twitch.desktop.ui.chat.rememberNamePaintBrush
 import com.puretv.twitch.desktop.ui.emotes.AnimatedEmote
-import com.puretv.twitch.core.chat.BadgeIndex
-import com.puretv.twitch.core.chat.canReplyTo
-import com.puretv.twitch.core.chat.mentionNameFor
 import com.puretv.twitch.desktop.ui.emotes.LocalEmoteAnimation
-import androidx.compose.runtime.staticCompositionLocalOf
+import com.puretv.twitch.desktop.ui.theme.AmbientClock
 import com.puretv.twitch.desktop.ui.theme.LocalQuietMotion
-import com.puretv.twitch.desktop.ui.theme.PureTvMotion
 import com.puretv.twitch.desktop.ui.theme.PureTvTheme
 import com.puretv.twitch.desktop.ui.theme.PureTvType
-import com.puretv.twitch.core.emotes.SevenTvPaint
-import com.puretv.twitch.desktop.ui.chat.rememberNamePaintBrush
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
+import com.puretv.twitch.desktop.ui.theme.ambientTime
+import com.puretv.twitch.desktop.ui.theme.livePulseAlpha
 import java.awt.Color as AwtColor
 
 /**
@@ -123,28 +128,20 @@ fun Kicker(
 // ── Live dot (pulsing) ───────────────────────────────────────────────────────────
 
 /**
- * The pulsing dot of a LIVE badge. The pulse runs in the layer, not in composition, so a
- * grid of badges costs layer updates only. It stands still on a screen that is playing
- * video ([LocalQuietMotion]) and when animation effects are off.
+ * The dot of a LIVE badge. With [pulse] it breathes, on the window's one [AmbientClock]
+ * and in the layer, so it costs a layer update a tick and never a recomposition. Only the
+ * Home hero and the channel header pulse: a grid of breathing badges kept the whole window
+ * redrawing, and Twitch's own card badges are still. It also stands still on a screen that
+ * is playing video ([LocalQuietMotion]) and when animation effects are off.
  */
 @Composable
-fun LiveDot(modifier: Modifier = Modifier, size: Dp = 6.dp, color: Color? = null) {
+fun LiveDot(modifier: Modifier = Modifier, size: Dp = 6.dp, color: Color? = null, pulse: Boolean = false) {
     val c = PureTvTheme.colors
-    val pulse = !LocalQuietMotion.current && !PureTvMotion.reduced
-    val alpha: State<Float> = if (pulse) {
-        rememberInfiniteTransition(label = "liveDot").animateFloat(
-            initialValue = 1f,
-            targetValue = 0.35f,
-            animationSpec = infiniteRepeatable(tween(PureTvMotion.LivePulseMs, easing = PureTvMotion.Standard), RepeatMode.Reverse),
-            label = "liveDotAlpha",
-        )
-    } else {
-        remember { mutableFloatStateOf(1f) }
-    }
+    val time = if (pulse) ambientTime(smooth = false) else null
     Box(
         modifier
             .size(size)
-            .graphicsLayer { this.alpha = alpha.value }
+            .then(if (time != null) Modifier.graphicsLayer { alpha = livePulseAlpha(time.value) } else Modifier)
             .clip(CircleShape)
             .background(color ?: c.live),
     )
@@ -262,14 +259,22 @@ fun <T> SegmentedControl(
  * state that carries colour.
  */
 @Composable
-fun AdBlockPill(status: AdBlockStatus, modifier: Modifier = Modifier, height: Dp = 24.dp) {
+fun AdBlockPill(status: AdBlockStatus, modifier: Modifier = Modifier, height: Dp = 24.dp, breakEndsAtMs: Long? = null) {
     val c = PureTvTheme.colors
+    // A held break counts down, once a second, to when the playlist says it ends.
+    val now by produceState(System.currentTimeMillis(), status, breakEndsAtMs) {
+        while (status == AdBlockStatus.AD_BREAK_HELD && breakEndsAtMs != null && value < breakEndsAtMs) {
+            delay(1_000)
+            value = System.currentTimeMillis()
+        }
+    }
     val label = when (status) {
-        AdBlockStatus.AD_BLOCKED -> "ADS BLOCKED"
-        AdBlockStatus.AD_FILTERED -> "SKIPPING AD"
-        AdBlockStatus.AD_BLOCK_OFF -> "AD BLOCK OFF"
-        AdBlockStatus.DISABLED -> "DISABLED"
-        AdBlockStatus.UNKNOWN -> "CHECKING"
+        AdBlockStatus.AD_BLOCKED -> tr(Str.AdsBlocked)
+        AdBlockStatus.AD_FILTERED -> tr(Str.AdSkipping)
+        AdBlockStatus.AD_BREAK_HELD -> AdPodTiming.heldLabel(breakEndsAtMs, now)
+        AdBlockStatus.AD_BLOCK_OFF -> tr(Str.AdBlockOff)
+        AdBlockStatus.DISABLED -> tr(Str.AdDisabled)
+        AdBlockStatus.UNKNOWN -> tr(Str.AdChecking)
     }
     val active = status == AdBlockStatus.AD_BLOCKED || status == AdBlockStatus.AD_FILTERED
 
@@ -327,7 +332,7 @@ fun CinematicHero(
                 .padding(40.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                LivePill()
+                LivePill(pulse = true)
                 Text(kicker.uppercase(), style = PureTvType.kicker, color = Color.White.copy(alpha = 0.72f), maxLines = 1)
             }
             Spacer(Modifier.height(20.dp))
@@ -342,7 +347,7 @@ fun CinematicHero(
             Text(meta, style = PureTvType.data, color = Color.White.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(28.dp))
             ExpressiveButton(
-                text = "Watch now",
+                text = tr(Str.WatchNow),
                 onClick = onWatch,
                 icon = ExpressiveIcons.Play,
                 size = ExpressiveButtonSize.Large,
@@ -403,25 +408,35 @@ class ChatRowActions(
 ) {
     /** The right-click menu for [message]; [anchor] is read only if the card is picked. */
     fun menuFor(message: ChatMessage, anchor: () -> ChatRowAnchor?): List<MenuAction> = buildList {
-        if (onReply != null && message.canReplyTo()) add(MenuAction("Reply") { onReply.invoke(message) })
-        if (onMention != null) add(MenuAction("Mention @" + mentionNameFor(message.username, message.displayName)) { onMention.invoke(message) })
+        if (onReply != null && message.canReplyTo()) add(MenuAction(tr(Str.Reply)) { onReply.invoke(message) })
+        if (onMention != null) add(MenuAction(tr(Str.MentionName, "name" to mentionNameFor(message.username, message.displayName))) { onMention.invoke(message) })
         if (onOpenUserCard != null) {
-            add(MenuAction("Show user card") { anchor()?.let(onOpenUserCard) })
+            add(MenuAction(tr(Str.ShowUserCard)) { anchor()?.let(onOpenUserCard) })
         }
-        if (onCopyMessage != null && !message.deleted) add(MenuAction("Copy message") { onCopyMessage.invoke(message) })
+        if (onCopyMessage != null && !message.deleted) add(MenuAction(tr(Str.CopyMessage)) { onCopyMessage.invoke(message) })
     }
 }
 
-/** A row's latest layout, read only when it is clicked (no state, so scrolling writes nothing). */
-private class RowPlacement {
-    var coordinates: LayoutCoordinates? = null
+/**
+ * What a chat list shares with its rows: the row under the pointer and where a row sits
+ * in the window. One pointer handler on the list tracks both, so a row needs no hover
+ * coroutine, pointer handler or layout callback of its own. Chat rows arrive by the dozen
+ * every second, and each of those used to cost every row.
+ */
+@Stable
+class ChatRowHost(
+    private val hovered: State<String?>,
+    private val anchors: (ChatMessage) -> ChatRowAnchor?,
+) {
+    /** The id of the row under the pointer, or null. Reading it subscribes. */
+    val hoveredId: String? get() = hovered.value
 
-    fun anchor(message: ChatMessage): ChatRowAnchor? {
-        val coords = coordinates?.takeIf { it.isAttached } ?: return null
-        val bounds = coords.boundsInWindow()
-        return ChatRowAnchor(message, bounds.top.toInt(), bounds.bottom.toInt())
-    }
+    /** Where [message]'s row is in the window, for a user card to line up with; null when it is off screen. */
+    fun anchorOf(message: ChatMessage): ChatRowAnchor? = anchors(message)
 }
+
+/** Provided by a chat list for its rows; null outside one (the user card's own list). */
+val LocalChatRowHost = staticCompositionLocalOf<ChatRowHost?> { null }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -438,13 +453,15 @@ fun ChatMessageRow(
 ) {
     val c = PureTvTheme.colors
     val appearance = LocalChatAppearance.current
+    // Over the video the panel is see-through: a soft shadow keeps the words readable on any picture.
+    val shadow = if (appearance.overVideo) CHAT_TEXT_SHADOW else null
 
     // System rows (subs, raids, "chat cleared") carry no user identity, so render a
     // single centred, muted line and skip the whole badge/username/emote pipeline.
     if (message.isSystem) {
         Text(
             message.message,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(shadow = shadow),
             color = c.onSurfaceVariant,
             modifier = modifier
                 .fillMaxWidth()
@@ -461,39 +478,32 @@ fun ChatMessageRow(
     // Every row is its own rounded container rather than a flat line in a list. A
     // mention fills with the primary container so being pinged is legible at a
     // glance while scrolling; everything else stays transparent until hovered.
-    // The hover fill is instant on purpose: chat rows are created many times a second,
-    // and an animated colour per row is a state holder and a coroutine per message.
-    val rowInteraction = remember { MutableInteractionSource() }
-    val rowHovered by rowInteraction.collectIsHoveredAsState()
-    val rowFill = when {
-        message.mentionsSelf -> c.primaryContainer
-        rowHovered -> c.surfaceHigh
-        else -> Color.Transparent
-    }
-    val placement = remember { RowPlacement() }
+    // The hover fill is instant and drawn, not composed: the list says which row the
+    // pointer is over, and only the two rows whose fill changes redraw.
+    val host = LocalChatRowHost.current
+    val shape = PureTvTheme.shapes.mdShape
+    val mentionFill = c.primaryContainer
+    val hoverFill = c.surfaceHigh
     val rowModifier = modifier
         .fillMaxWidth()
-        .then(
-            if (actions == null) {
-                Modifier
-            } else {
-                Modifier
-                    .onPlaced { placement.coordinates = it }
-                    .contextMenu(actions = { actions.menuFor(message) { placement.anchor(message) } })
-            },
-        )
         // Lines from before the viewer joined (recent-messages history) sit back a little.
         .alpha(if (message.isHistory) CHAT_HISTORY_ALPHA else 1f)
-        .clip(PureTvTheme.shapes.mdShape)
-        .background(rowFill)
-        .hoverable(rowInteraction)
+        .drawBehind {
+            val fill = when {
+                message.mentionsSelf -> mentionFill
+                host != null && host.hoveredId == message.id -> hoverFill
+                else -> return@drawBehind
+            }
+            drawOutline(shape.createOutline(size, layoutDirection, this), fill)
+        }
         .padding(horizontal = if (appearance.compact) 8.dp else 12.dp, vertical = if (appearance.compact) 2.dp else 7.dp)
-    Column(modifier = rowModifier) {
+    Box(modifier = rowModifier) {
+    Column(Modifier.fillMaxWidth()) {
         val parentName = message.replyParentDisplayName
         if (parentName != null && showAuthor) {
             Text(
-                "replying to @" + parentName,
-                style = MaterialTheme.typography.labelSmall,
+                tr(Str.ReplyingTo, "name" to parentName),
+                style = MaterialTheme.typography.labelSmall.copy(shadow = shadow),
                 color = c.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -507,11 +517,14 @@ fun ChatMessageRow(
         ) {
         if (showTimestamps) {
             val ts = remember(message.timestamp) { formatClock(message.timestamp) }
-            Text(ts, style = PureTvType.dataSmall, color = c.onSurfaceVariant.copy(alpha = 0.6f), modifier = Modifier.padding(end = 2.dp))
+            Text(ts, style = PureTvType.dataSmall.copy(shadow = shadow), color = c.onSurfaceVariant.copy(alpha = 0.6f), modifier = Modifier.padding(end = 2.dp))
         }
         val badgeIndex = LocalBadgeIndex.current
-        val resolvedBadges = if (badgeIndex === BadgeIndex.EMPTY || !showAuthor) emptyList()
+        // Resolved once per row: this ran again on every recomposition of every row.
+        val resolvedBadges = remember(message.badges, badgeIndex, showAuthor) {
+            if (badgeIndex === BadgeIndex.EMPTY || !showAuthor) emptyList()
             else message.badges.mapNotNull { badgeIndex.resolve(it.setId, it.version) }
+        }
         if (!appearance.showBadges || !showAuthor) {
             // Badges turned off in Settings > Chat: name and message only.
         } else if (resolvedBadges.isNotEmpty()) {
@@ -537,22 +550,23 @@ fun ChatMessageRow(
         }
         // A click on the name opens their user card.
         val openCard = actions?.onOpenUserCard
-        val nameModifier = if (openCard == null) {
+        val nameModifier = if (openCard == null || host == null) {
             Modifier
         } else {
             Modifier
                 .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(interactionSource = null, indication = null, onClickLabel = "Show user card") {
-                    placement.anchor(message)?.let(openCard)
+                .clickable(interactionSource = null, indication = null, onClickLabel = tr(Str.ShowUserCard)) {
+                    host.anchorOf(message)?.let(openCard)
                 }
         }
+        val nameStyle = MaterialTheme.typography.labelLarge.copy(shadow = shadow)
         if (!showAuthor) {
             // The user card's list: the time and the words only.
         } else if (paintedName != null) {
             Text(
                 paintedName,
                 color = nameColor,
-                style = MaterialTheme.typography.labelLarge,
+                style = nameStyle,
                 fontWeight = FontWeight.Bold,
                 modifier = nameModifier,
             )
@@ -560,7 +574,7 @@ fun ChatMessageRow(
             Text(
                 message.displayName,
                 color = nameColor,
-                style = MaterialTheme.typography.labelLarge,
+                style = nameStyle,
                 fontWeight = FontWeight.Bold,
                 modifier = nameModifier,
             )
@@ -570,16 +584,17 @@ fun ChatMessageRow(
             // Moderator removed this message (timeout/ban/delete). Tombstone it
             // instead of dropping the row so the thread stays readable.
             Text(
-                "<message deleted>",
+                tr(Str.MessageDeleted),
                 color = c.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(shadow = shadow),
                 fontStyle = FontStyle.Italic,
             )
         } else {
+            val bodyStyle = MaterialTheme.typography.bodyLarge.copy(shadow = shadow)
             val parts = message.parsedParts.ifEmpty { listOf(MessagePart.Text(message.message)) }
             parts.forEach { part ->
                 when (part) {
-                    is MessagePart.Text -> Text(part.content, color = c.onSurface, style = MaterialTheme.typography.bodyLarge)
+                    is MessagePart.Text -> Text(part.content, color = c.onSurface, style = bodyStyle)
                     is MessagePart.TwitchEmote -> StackedEmote(
                         "https://static-cdn.jtvnw.net/emoticons/v2/${part.id}/default/dark/2.0",
                         part.name,
@@ -592,29 +607,43 @@ fun ChatMessageRow(
                         // `default` is a GIF for animated emotes, and IRC does not say which.
                         mayBeAnimated = true,
                     )
-                    is MessagePart.ThirdPartyEmote -> StackedEmote(part.url, part.name, part.animated, part.overlays)
+                    is MessagePart.ThirdPartyEmote -> StackedEmote(part.url, part.name, part.animated, part.overlays, staticUrl = part.staticUrl)
                 }
-            }
-        }
-        // Only a real Twitch message takes a reply: not our own echoed lines (no Twitch
-        // id yet) nor a deleted one. Twitch refuses any other parent id.
-        val onReply = actions?.onReply
-        if (onReply != null && message.canReplyTo()) {
-            IconButton(
-                onClick = { onReply(message) },
-                modifier = Modifier.size(18.dp),
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.Reply,
-                    contentDescription = "Reply",
-                    tint = c.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
             }
         }
         }
     }
+        // Only a real Twitch message takes a reply: not our own echoed lines (no Twitch
+        // id yet) nor a deleted one. Twitch refuses any other parent id. Shown on the
+        // row under the pointer only, floating in its corner, so it never reflows the line.
+        val onReply = actions?.onReply
+        if (onReply != null && host != null && message.canReplyTo()) {
+            val showReply by remember(host, message.id) { derivedStateOf { host.hoveredId == message.id } }
+            if (showReply) ReplyChip(onClick = { onReply(message) }, modifier = Modifier.align(Alignment.TopEnd))
+        }
+    }
 }
+
+/** The small Reply button on the hovered row. */
+@Composable
+private fun ReplyChip(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = PureTvTheme.colors
+    Box(
+        modifier
+            .size(26.dp)
+            .clip(CircleShape)
+            .background(c.surfaceHighest)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(onClickLabel = tr(Str.Reply), onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = tr(Str.Reply), tint
+ = c.onSurfaceVariant, modifier = Modifier.size(16.dp))
+    }
+}
+
+/** Behind chat text over the video, so it reads over bright and busy pictures alike. */
+private val CHAT_TEXT_SHADOW = Shadow(Color.Black.copy(alpha = 0.8f), Offset(0f, 1f), blurRadius = 3f)
 
 @Composable
 private fun ChatBadge(text: String, bg: Color, fg: Color) {
@@ -658,6 +687,10 @@ internal fun EmoteImage(
  * [mayBeAnimated] is for images that might move without being marked [animated]:
  * Twitch emotes, which IRC sends as bare ids and whose CDN serves a GIF for the
  * animated ones. Those are checked after loading and play if they turn out to move.
+ *
+ * [staticUrl] is a still of an animated emote, drawn instead when animation is off
+ * (a few KB where the animation can be 2 MB). With [textOnError] an emote whose image
+ * fails shows its name, so an emote-only message is never an empty row (#50).
  */
 @Composable
 internal fun EmoteGlyph(
@@ -667,13 +700,57 @@ internal fun EmoteGlyph(
     size: Dp,
     naturalAspect: Boolean = true,
     mayBeAnimated: Boolean = false,
+    staticUrl: String? = null,
+    textOnError: Boolean = naturalAspect,
+    /** Show [staticUrl] while the animated file loads, then animate (the emote picker). */
+    stillWhileLoading: Boolean = false,
 ) {
     val sizing = if (naturalAspect) Modifier.height(size) else Modifier.size(size)
     if ((animated || mayBeAnimated) && LocalEmoteAnimation.current) {
-        AnimatedEmote(url, name, sizing, probe = !animated) { u, n, m, onLoaded -> EmoteImage(u, n, m, onLoaded) }
+        AnimatedEmote(url, name, sizing, probe = !animated, stillUrl = staticUrl.takeIf { stillWhileLoading && animated }) { u, n, m, onLoaded ->
+            EmoteStill(u, n, m, size, reserveWidth = naturalAspect, textOnError = textOnError, onLoaded = onLoaded)
+        }
     } else {
-        EmoteImage(url, name, sizing)
+        val still = if (animated && staticUrl != null) staticUrl else url
+        EmoteStill(still, name, sizing, size, reserveWidth = naturalAspect, textOnError = textOnError)
     }
+}
+
+/**
+ * One emote image, sized by [modifier]. When only the height is pinned
+ * ([reserveWidth]), the image is 0 px wide until it loads, so a row of emotes still
+ * downloading looked empty and then jumped; it keeps at least a square instead.
+ */
+@Composable
+private fun EmoteStill(
+    url: String,
+    name: String,
+    modifier: Modifier,
+    size: Dp,
+    reserveWidth: Boolean,
+    textOnError: Boolean,
+    onLoaded: (() -> Unit)? = null,
+) {
+    var loaded by remember(url) { mutableStateOf(false) }
+    var failed by remember(url) { mutableStateOf(false) }
+    if (failed && textOnError) {
+        Text(name, color = PureTvTheme.colors.onSurface, style = MaterialTheme.typography.bodyLarge)
+        return
+    }
+    // Chat emotes appear by the hundred; a fade per image is wasted work and reads as lag,
+    // so they opt out of the loader's crossfade.
+    val context = LocalPlatformContext.current
+    val request = remember(url, context) { ImageRequest.Builder(context).data(url).crossfade(false).build() }
+    AsyncImage(
+        model = request,
+        contentDescription = name,
+        modifier = if (reserveWidth && !loaded) modifier.widthIn(min = size) else modifier,
+        onSuccess = {
+            loaded = true
+            onLoaded?.invoke()
+        },
+        onError = { failed = true },
+    )
 }
 
 @Composable
@@ -685,14 +762,19 @@ private fun StackedEmote(
     size: Dp = 28.dp,
     naturalAspect: Boolean = true,
     mayBeAnimated: Boolean = false,
+    staticUrl: String? = null,
 ) {
     if (overlays.isEmpty()) {
-        EmoteGlyph(baseUrl, name, animated, size, naturalAspect, mayBeAnimated)
+        EmoteGlyph(baseUrl, name, animated, size, naturalAspect, mayBeAnimated, staticUrl, textOnError = true)
         return
     }
+    // The overlays share the base's square so they line up. Only the base falls back
+    // to its name: an overlay's name drawn over it would hide it.
     Box(contentAlignment = Alignment.Center) {
-        EmoteGlyph(baseUrl, name, animated, size, naturalAspect = false, mayBeAnimated = mayBeAnimated)
-        overlays.forEach { layer -> EmoteGlyph(layer.url, layer.name, layer.animated, size, naturalAspect = false) }
+        EmoteGlyph(baseUrl, name, animated, size, naturalAspect = false, mayBeAnimated = mayBeAnimated, staticUrl = staticUrl, textOnError = true)
+        overlays.forEach { layer ->
+            EmoteGlyph(layer.url, layer.name, layer.animated, size, naturalAspect = false, staticUrl = layer.staticUrl, textOnError = false)
+        }
     }
 }
 

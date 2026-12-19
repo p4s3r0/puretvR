@@ -20,6 +20,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -28,6 +30,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.random.Random
 import kotlin.time.TimeSource
+
+/** A channel's 7TV emote set as already looked up: [id] is null when the channel has none. */
+data class SevenTvEmoteSetRef(val id: String?)
 
 /** A live change to a channel's active 7TV emote set, pushed over the EventAPI. */
 data class SevenTvEmoteDelta(
@@ -78,21 +83,28 @@ class SevenTvEventClient(
 
     private var connectionJob: Job? = null
 
+    /** The running subscription, for tests to wait on. */
+    internal val connectionForTest: Job? get() = connectionJob
+
     /**
      * Resolve [channelTwitchId]'s active 7TV emote-set id, then open the EventAPI
      * subscription and stream [updates] (and, with [cosmetics], name paints on
      * [SevenTvEventClient.cosmetics]). Cancels any previous subscription first, so
      * calling this on a channel switch cleanly re-targets. A channel with no linked
      * 7TV set gets no emote updates; without [cosmetics] that means no socket at all.
+     *
+     * [knownSet] is the set the caller already learned from [EmoteRepository] (see
+     * [EmoteRepository.sevenTvEmoteSet]). It skips the lookup, which downloads the
+     * same multi-megabyte user payload the emote load just fetched. Null looks it up.
      */
-    fun connect(channelTwitchId: String, cosmetics: Boolean = false) {
+    fun connect(channelTwitchId: String, cosmetics: Boolean = false, knownSet: SevenTvEmoteSetRef? = null) {
         connectionJob?.cancel()
         connectionJob = scope.launch {
             // The emote-set id is stable for the session (a broadcaster swapping sets is
             // signalled separately and is out of scope), but the lookup can fail on a
             // transient 7tv.io error, so it is retried on every dial until it lands.
-            var setId: String? = null
-            var setResolved = false
+            var setId: String? = knownSet?.id
+            var setResolved = knownSet != null
             val backoff = ReconnectBackoff()
             var lookupAttempts = 0
             while (isActive) {
@@ -166,7 +178,9 @@ class SevenTvEventClient(
     }
 
     private suspend fun fetchEmoteSetId(channelTwitchId: String): String? {
-        val response = httpClient.get("https://7tv.io/v3/users/twitch/$channelTwitchId")
+        val response = httpClient.get("https://7tv.io/v3/users/twitch/$channelTwitchId") {
+            sevenTvUserTimeouts(SEVENTV_USER_REQUEST_TIMEOUT)
+        }
         return parseEmoteSetLookup(response.status.value, response.bodyAsText(), json)
     }
 
@@ -253,15 +267,24 @@ class SevenTvEventClient(
 }
 
 /**
- * Resolves the 7TV user lookup into the channel's emote-set id. A 404 or a body that
- * is not the expected JSON means the channel has no 7TV set (null, settled for good);
- * any other failure status throws so the caller retries.
+ * Resolves the 7TV user lookup into the channel's emote-set id. A 404, an account
+ * with no set (`"emote_set": null`) or a body that is not the expected JSON means
+ * the channel has no 7TV set (null, settled for good); any other failure status
+ * throws so the caller retries.
  */
 internal fun parseEmoteSetLookup(status: Int, body: String, json: Json): String? {
     if (status == 404) return null
     if (status !in 200..299) error("7TV lookup failed with HTTP $status")
-    val raw = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
-    return raw["emote_set"]?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull
+    // Only the set id is read: the rest of the (multi-megabyte) payload is skipped while
+    // parsing instead of built into a tree.
+    val user = runCatching { json.decodeFromString(SevenTvSetIdLookup.serializer(), body) }.getOrNull() ?: return null
+    return user.emoteSet?.id
+}
+
+@Serializable
+private class SevenTvSetIdLookup(@SerialName("emote_set") val emoteSet: SetId? = null) {
+    @Serializable
+    class SetId(val id: String? = null)
 }
 
 /**

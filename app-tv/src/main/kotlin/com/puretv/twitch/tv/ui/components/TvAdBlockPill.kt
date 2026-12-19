@@ -24,6 +24,10 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.puretv.twitch.core.adblock.AdBlockStatus
+import com.puretv.twitch.core.adblock.AdPodTiming
+import androidx.compose.runtime.produceState
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.tv.ui.theme.PureTvTvMotion
 import com.puretv.twitch.tv.ui.theme.PureTvTvTheme
 import com.puretv.twitch.tv.ui.theme.PureTvTvType
@@ -43,23 +47,34 @@ import kotlinx.coroutines.delay
  * the only state this pill ever colours.
  */
 @Composable
-fun TvAdBlockPill(status: AdBlockStatus, modifier: Modifier = Modifier) {
+fun TvAdBlockPill(status: AdBlockStatus, modifier: Modifier = Modifier, breakEndsAtMs: Long? = null) {
     var visible by remember { mutableStateOf(false) }
 
     LaunchedEffect(status) {
         if (status == AdBlockStatus.UNKNOWN) return@LaunchedEffect
         visible = true
+        // A held break is the one time the picture is not moving: the pill stays up to say
+        // why for as long as it lasts, instead of fading after a few seconds.
+        if (status == AdBlockStatus.AD_BREAK_HELD) return@LaunchedEffect
         delay(3_000)
         visible = false
+    }
+    // Counts down once a second to when the playlist says the break ends.
+    val now by produceState(System.currentTimeMillis(), status, breakEndsAtMs) {
+        while (status == AdBlockStatus.AD_BREAK_HELD && breakEndsAtMs != null && value < breakEndsAtMs) {
+            delay(1_000)
+            value = System.currentTimeMillis()
+        }
     }
 
     AnimatedVisibility(visible = visible, enter = PureTvTvMotion.BannerEnter, exit = PureTvTvMotion.BannerExit, modifier = modifier) {
         val c = PureTvTvTheme.colors
         val label = when (status) {
-            AdBlockStatus.AD_BLOCKED -> "AD BLOCKED"
-            AdBlockStatus.AD_FILTERED -> "SKIPPING AD"
-            AdBlockStatus.AD_BLOCK_OFF -> "AD BLOCK OFF"
-            AdBlockStatus.DISABLED -> "AD BLOCK OFF"
+            AdBlockStatus.AD_BLOCKED -> tr(Str.AdBlocked)
+            AdBlockStatus.AD_FILTERED -> tr(Str.AdSkipping)
+            AdBlockStatus.AD_BREAK_HELD -> AdPodTiming.heldLabel(breakEndsAtMs, now)
+            AdBlockStatus.AD_BLOCK_OFF -> tr(Str.AdBlockOff)
+            AdBlockStatus.DISABLED -> tr(Str.AdBlockOff)
             AdBlockStatus.UNKNOWN -> ""
         }
         val active = status == AdBlockStatus.AD_BLOCKED || status == AdBlockStatus.AD_FILTERED

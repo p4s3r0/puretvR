@@ -7,13 +7,16 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.puretv.twitch.core.di.TokenHolder
+import com.puretv.twitch.core.audio.AudioBoost
 import com.puretv.twitch.core.audio.AudioLevelling
 import com.puretv.twitch.core.model.AppSettings
 import com.puretv.twitch.core.model.CategorySort
+import com.puretv.twitch.core.vod.VodSpeed
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
@@ -78,12 +81,17 @@ class AppSettingsStore(
         // Audio normalizer (Wave 4).
         val AUDIO_NORMALIZER = booleanPreferencesKey("audio_normalizer")
         val AUDIO_LEVELLING = stringPreferencesKey("audio_levelling")
+        val AUDIO_BOOST = intPreferencesKey("audio_boost_percent")
 
         // Browse order (issue #41).
         val BROWSE_SORT = stringPreferencesKey("browse_sort")
 
+        // Past broadcast playback speed.
+        val VOD_PLAYBACK_SPEED = floatPreferencesKey("vod_playback_speed")
+
         // Remote control (Wave 4).
         val TV_REMOTE_FLIP = booleanPreferencesKey("tv_remote_flip")
+        val LANGUAGE = stringPreferencesKey("language")
 
         // Per-channel go-live alerts: the channels the viewer turned the bell on for.
         val NOTIFY_CHANNELS = stringSetPreferencesKey("notify_channels")
@@ -133,9 +141,12 @@ class AppSettingsStore(
             // Audio normalizer (Wave 4).
             audioNormalizer = prefs[Keys.AUDIO_NORMALIZER] ?: AppSettings().audioNormalizer,
             audioLevelling = AudioLevelling.parse(prefs[Keys.AUDIO_LEVELLING]),
+            audioBoostPercent = AudioBoost.clamp(prefs[Keys.AUDIO_BOOST] ?: AudioBoost.OFF),
             browseSort = CategorySort.parse(prefs[Keys.BROWSE_SORT]),
+            vodPlaybackSpeed = VodSpeed.coerce(prefs[Keys.VOD_PLAYBACK_SPEED] ?: AppSettings().vodPlaybackSpeed),
             // Remote control (Wave 4).
             tvRemoteFlip = prefs[Keys.TV_REMOTE_FLIP] ?: AppSettings().tvRemoteFlip,
+            language = prefs[Keys.LANGUAGE] ?: AppSettings().language,
             // Per-channel go-live alerts.
             notifyChannels = prefs[Keys.NOTIFY_CHANNELS] ?: emptySet(),
             perChannelNoteDismissed = prefs[Keys.PER_CHANNEL_NOTE_DISMISSED] ?: false,
@@ -192,9 +203,12 @@ class AppSettingsStore(
             // Audio normalizer (Wave 4).
             prefs[Keys.AUDIO_NORMALIZER] = next.audioNormalizer
             prefs[Keys.AUDIO_LEVELLING] = next.audioLevelling.key
+            prefs[Keys.AUDIO_BOOST] = AudioBoost.clamp(next.audioBoostPercent)
             prefs[Keys.BROWSE_SORT] = next.browseSort.key
+            prefs[Keys.VOD_PLAYBACK_SPEED] = VodSpeed.coerce(next.vodPlaybackSpeed)
             // Remote control (Wave 4).
             prefs[Keys.TV_REMOTE_FLIP] = next.tvRemoteFlip
+            prefs[Keys.LANGUAGE] = next.language
             // Per-channel go-live alerts.
             prefs[Keys.NOTIFY_CHANNELS] = next.notifyChannels.mapTo(HashSet()) { it.lowercase() }
             prefs[Keys.PER_CHANNEL_NOTE_DISMISSED] = next.perChannelNoteDismissed

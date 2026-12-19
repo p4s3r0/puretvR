@@ -1,5 +1,8 @@
 package com.puretv.twitch.core.chat
 
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
+import com.puretv.twitch.core.i18n.trn
 import com.puretv.twitch.core.model.ChatEvent
 import com.puretv.twitch.core.model.ChatMessage
 import com.puretv.twitch.core.model.MessagePart
@@ -34,21 +37,26 @@ data class ChatRoomModes(
  */
 fun ChatRoomModes.labels(): List<String> = buildList {
     if (slowSeconds > 0) {
-        add("Slow mode: " + if (slowSeconds >= 60 && slowSeconds % 60 == 0) "${slowSeconds / 60} min" else "${slowSeconds}s")
+        val wait = if (slowSeconds >= 60 && slowSeconds % 60 == 0) {
+            tr(Str.UnitMinutesShort, "n" to slowSeconds / 60)
+        } else {
+            tr(Str.UnitSecondsShort, "n" to slowSeconds)
+        }
+        add(tr(Str.ChatModeSlow, "wait" to wait))
     }
-    if (emoteOnly) add("Emote-only chat")
+    if (emoteOnly) add(tr(Str.ChatModeEmoteOnly))
     when {
-        followersOnlyMinutes == 0 -> add("Followers-only chat")
-        followersOnlyMinutes > 0 -> add("Followers-only chat (${followDuration(followersOnlyMinutes)})")
+        followersOnlyMinutes == 0 -> add(tr(Str.ChatModeFollowers))
+        followersOnlyMinutes > 0 -> add(tr(Str.ChatModeFollowersFor, "duration" to followDuration(followersOnlyMinutes)))
     }
-    if (subsOnly) add("Subscriber-only chat")
+    if (subsOnly) add(tr(Str.ChatModeSubs))
 }
 
 /** 10 -> "10 min", 60 -> "1 hour", 10080 -> "7 days"; anything uneven stays in minutes. */
 private fun followDuration(minutes: Int): String = when {
-    minutes % 1_440 == 0 -> (minutes / 1_440).let { if (it == 1) "1 day" else "$it days" }
-    minutes % 60 == 0 -> (minutes / 60).let { if (it == 1) "1 hour" else "$it hours" }
-    else -> "$minutes min"
+    minutes % 1_440 == 0 -> trn(Str.DurationDays, minutes / 1_440)
+    minutes % 60 == 0 -> trn(Str.DurationHours, minutes / 60)
+    else -> tr(Str.UnitMinutesShort, "n" to minutes)
 }
 
 /** What a chat panel shows: the rows, the rows that ping the viewer, and the room's modes. */
@@ -64,6 +72,8 @@ sealed class ChatChange {
     data class Add(val message: ChatMessage) : ChatChange()
     data class DeleteUser(val login: String) : ChatChange()
     data class DeleteMessage(val id: String) : ChatChange()
+    /** The viewer blocked [login]: their rows go away entirely, not just tombstoned. */
+    data class RemoveUser(val login: String) : ChatChange()
     data class Modes(val update: ChatEvent.RoomState) : ChatChange()
     /** The room's recent history, already moderated and marked [ChatMessage.isHistory], oldest first. */
     data class History(val rows: List<ChatMessage>) : ChatChange()
@@ -89,6 +99,8 @@ class ChatTimeline(
     private val channel: String,
     private val selfLogin: () -> String?,
     private val clock: () -> Long,
+    /** True for a chatter the viewer blocked: their lines (history included) never become rows. */
+    private val isBlocked: (login: String) -> Boolean = { false },
 ) {
     private var systemCounter = 0
 
@@ -116,7 +128,7 @@ class ChatTimeline(
         fun systemRow(text: String): ChatMessage = systemRow(text, history)
         for (event in events) {
             when (event) {
-                is ChatEvent.Message -> out += ChatChange.Add(incoming(event.message))
+                is ChatEvent.Message -> if (!isBlocked(event.message.username)) out += ChatChange.Add(incoming(event.message))
                 is ChatEvent.SelfState -> onSelfState(event)
                 // A moderator timed out or banned someone (target set): that user's rows
                 // are tombstoned rather than removed, so "<message deleted>" keeps the
@@ -125,15 +137,27 @@ class ChatTimeline(
                 // existing rows stay as they are.
                 is ChatEvent.ClearChat -> out += event.targetUser
                     ?.let { ChatChange.DeleteUser(it) }
-                    ?: ChatChange.Add(systemRow("Chat cleared by a moderator"))
+                    ?: ChatChange.Add(systemRow(tr(Str.ChatClearedByMod)))
                 is ChatEvent.ClearMessage -> out += ChatChange.DeleteMessage(event.targetMessageId)
                 // Subs, resubs, raids, gifts: Twitch writes the line for us. Announcements
                 // and resubs also carry the viewer's own words in `raw`; show those under
                 // it, as Twitch does. Newer notice types with no system text still show
                 // their message rather than nothing.
                 is ChatEvent.UserNotice -> {
-                    event.systemMessage.ifBlank { null }?.let { out += ChatChange.Add(systemRow(it)) }
-                    event.raw?.takeIf { it.message.isNotBlank() }?.let { out += ChatChange.Add(incoming(it)) }
+                    val milestone = event.milestone
+                    val text = event.systemMessage.ifBlank { null }
+                    if (text != null && milestone != null) {
+                        // A shared watch streak is a banner of its own, with the channel points it
+                        // earned; a blocked chatter's is left out like the rest of their lines.
+                        if (!isBlocked(milestone.login)) {
+                            val reward = milestone.rewardPoints?.takeIf { it > 0 }
+                                ?.let { " " + tr(Str.MilestoneReward, "points" to it.toString()) }.orEmpty()
+                            out += ChatChange.Add(systemRow(text + reward).copy(isMilestone = true))
+                        }
+                    } else if (text != null) {
+                        out += ChatChange.Add(systemRow(text))
+                    }
+                    event.raw?.takeIf { it.message.isNotBlank() && !isBlocked(it.username) }?.let { out += ChatChange.Add(incoming(it)) }
                 }
                 // Twitch telling the viewer why a send did not go through (or a room mode
                 // they ran into): show it instead of the message just vanishing.
@@ -215,6 +239,10 @@ fun ChatTimelineState.applying(changes: List<ChatChange>, max: Int = MAX_CHAT_RO
             is ChatChange.DeleteUser -> {
                 if (ChatModeration.markUserDeletedInPlace(rows, change.login)) rowsChanged = true
                 if (mentions.isNotEmpty() || pings != null) ChatModeration.markUserDeletedInPlace(pings(), change.login)
+            }
+            is ChatChange.RemoveUser -> {
+                if (rows.removeAll { !it.isSystem && it.username.equals(change.login, ignoreCase = true) }) rowsChanged = true
+                if (mentions.isNotEmpty() || pings != null) pings().removeAll { it.username.equals(change.login, ignoreCase = true) }
             }
             is ChatChange.DeleteMessage -> {
                 if (ChatModeration.markMessageDeletedInPlace(rows, change.id)) rowsChanged = true

@@ -1,9 +1,19 @@
 package com.puretv.twitch.desktop.update
 
-import com.puretv.twitch.desktop.platform.AppDirs
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.desktop.AppBuildConfig
+import com.puretv.twitch.desktop.platform.AppDirs
 import com.puretv.twitch.desktop.platform.HostOs
+import com.puretv.twitch.desktop.platform.Sandbox
 import com.puretv.twitch.desktop.platform.openInBrowser
+import java.io.File
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Duration
+import javax.swing.SwingUtilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,13 +24,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
-import java.io.File
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.time.Duration
-import javax.swing.SwingUtilities
 
 /**
  * SECTION 09 — in-app auto-updater over GitHub Releases (notify + one-click).
@@ -83,6 +86,8 @@ class UpdateManager {
      * Any failure (offline, rate-limited, no asset) leaves state at [UpdateState.Idle].
      */
     fun checkForUpdates(force: Boolean = false) {
+        // A Flatpak is updated by the software centre; the release page's installers are not for it.
+        if (Sandbox.isFlatpak) return
         if (!isPackaged && !force) return
         scope.launch {
             val failedVersion = consumeFailedInstallVersion()
@@ -176,7 +181,7 @@ class UpdateManager {
                 SwingUtilities.invokeLater { exitApplication() }
             }.onFailure { e ->
                 updateLog("apply FAILED: ${e.message}")
-                _state.value = UpdateState.Error(e.message ?: "Update failed", resolveReleaseUrl(info.htmlUrl))
+                _state.value = UpdateState.Error(e.message ?: tr(Str.UpdateFailedShort), resolveReleaseUrl(info.htmlUrl))
             }
         }
     }

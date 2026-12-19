@@ -1,8 +1,5 @@
 package com.puretv.twitch.desktop.ui
 
-import androidx.compose.runtime.snapshotFlow
-import com.puretv.twitch.desktop.platform.ShortcutKey
-import com.puretv.twitch.desktop.platform.WindowChrome
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
@@ -16,6 +13,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -39,11 +37,16 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -62,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowState
+import androidx.compose.ui.window.isTraySupported
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.disk.DiskCache
@@ -73,6 +77,12 @@ import com.puretv.twitch.core.model.ChannelInfo
 import com.puretv.twitch.core.repository.ChannelRepository
 import com.puretv.twitch.desktop.createAppIcon
 import com.puretv.twitch.core.follows.FollowStatus
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
+import com.puretv.twitch.core.notify.GoLiveAlerts
+import com.puretv.twitch.core.perf.TimingLog
+import com.puretv.twitch.core.playback.FlipOrigin
+import com.puretv.twitch.core.playback.LeftFor
 import com.puretv.twitch.core.stream.PlayableStreamCache
 import com.puretv.twitch.desktop.data.DesktopSettingsStore
 import com.puretv.twitch.desktop.data.WatchProgressStore
@@ -84,25 +94,28 @@ import com.puretv.twitch.desktop.ui.emotes.LocalEmoteAnimation
 import com.puretv.twitch.desktop.ui.emotes.LocalEmoteFrameCache
 import com.puretv.twitch.desktop.ui.emotes.LocalEmoteClock
 import com.puretv.twitch.desktop.ui.emotes.rememberEmoteClock
-import com.puretv.twitch.desktop.platform.openInBrowser
+import com.puretv.twitch.desktop.di.IMAGE_HTTP_CLIENT
+import com.puretv.twitch.desktop.platform.ShortcutKey
 import com.puretv.twitch.desktop.platform.SystemAnimations
-import com.puretv.twitch.desktop.update.UpdateManager
-import com.puretv.twitch.desktop.update.UpdateState
+import com.puretv.twitch.desktop.platform.TimingFileSink
+import com.puretv.twitch.desktop.platform.WindowChrome
+import com.puretv.twitch.desktop.platform.WindowsNative
+import com.puretv.twitch.desktop.platform.openInBrowser
+import com.puretv.twitch.desktop.player.WindowPlayback
 import com.puretv.twitch.desktop.ui.components.ContextMenuHost
 import com.puretv.twitch.desktop.ui.components.ContextMenuPopup
-import com.puretv.twitch.desktop.ui.components.LocalContextMenuHost
 import com.puretv.twitch.desktop.ui.components.CountBadge
 import com.puretv.twitch.desktop.ui.components.ExpressiveIcons
 import com.puretv.twitch.desktop.ui.components.FollowedRail
+import com.puretv.twitch.desktop.ui.components.LocalContextMenuHost
 import com.puretv.twitch.desktop.ui.components.UpdateBanner
-import androidx.compose.ui.window.isTraySupported
 import com.puretv.twitch.desktop.ui.components.expressiveClickable
+import com.puretv.twitch.desktop.ui.components.pureTvMark
 import com.puretv.twitch.desktop.ui.screens.BrowseContent
 import com.puretv.twitch.desktop.ui.screens.CategoryContent
 import com.puretv.twitch.desktop.ui.screens.ChannelContent
-import com.puretv.twitch.core.notify.GoLiveAlerts
-import com.puretv.twitch.core.playback.FlipOrigin
 import com.puretv.twitch.desktop.ui.screens.FollowingContent
+import com.puretv.twitch.desktop.ui.screens.HistoryContent
 import com.puretv.twitch.desktop.ui.screens.HomeContent
 import com.puretv.twitch.desktop.ui.screens.LoginContent
 import com.puretv.twitch.desktop.ui.screens.MultiViewContent
@@ -111,41 +124,54 @@ import com.puretv.twitch.desktop.ui.screens.SearchField
 import com.puretv.twitch.desktop.ui.screens.SettingsContent
 import com.puretv.twitch.desktop.ui.screens.StreamContent
 import com.puretv.twitch.desktop.ui.screens.VodPlayerContent
-import com.puretv.twitch.desktop.ui.theme.PureTvDesktopTheme
+import com.puretv.twitch.desktop.ui.theme.LocalAmbientClock
 import com.puretv.twitch.desktop.ui.theme.LocalQuietMotion
+import com.puretv.twitch.desktop.ui.theme.PureTvDesktopTheme
 import com.puretv.twitch.desktop.ui.theme.PureTvMotion
+import com.puretv.twitch.desktop.ui.theme.PureTvTheme
 import com.puretv.twitch.desktop.ui.theme.RouteDepth
 import com.puretv.twitch.desktop.ui.theme.RouteTransition
-import com.puretv.twitch.desktop.ui.theme.routeDirection
-import com.puretv.twitch.desktop.ui.theme.PureTvTheme
 import com.puretv.twitch.desktop.ui.theme.ShapeIntensity
 import com.puretv.twitch.desktop.ui.theme.ThemeVariant
-import com.puretv.twitch.desktop.player.WindowPlayback
+import com.puretv.twitch.desktop.ui.theme.rememberAmbientClock
+import com.puretv.twitch.desktop.ui.theme.routeDirection
+import com.puretv.twitch.desktop.update.UpdateManager
+import com.puretv.twitch.desktop.update.UpdateState
+import io.ktor.client.HttpClient
+import java.awt.AWTEvent
 import java.awt.Frame
 import java.awt.KeyEventDispatcher
 import java.awt.KeyboardFocusManager
 import java.awt.MouseInfo
-import java.awt.event.KeyEvent
-import javax.swing.SwingUtilities
+import java.awt.Toolkit
 import java.awt.Window as AwtWindow
 import kotlinx.coroutines.CancellationException
+import java.awt.event.AWTEventListener
+import java.awt.event.KeyEvent
+import java.awt.event.MouseEvent
+import javax.swing.SwingUtilities
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import org.koin.core.Koin
+import org.koin.core.parameter.parametersOf
 
 /**
  * The navigation destinations, in rail order. Each carries a filled and an
  * outlined glyph: Material 3 marks the selected destination by filling its icon,
  * so selection survives a greyscale reading of the rail.
  */
-enum class Destination(val label: String, val icon: ImageVector, val outlineIcon: ImageVector) {
-    HOME("Home", ExpressiveIcons.Home, ExpressiveIcons.HomeOutlined),
-    FOLLOWING("Following", ExpressiveIcons.Following, ExpressiveIcons.FollowingOutlined),
-    BROWSE("Browse", ExpressiveIcons.Browse, ExpressiveIcons.BrowseOutlined),
-    SEARCH("Search", ExpressiveIcons.Search, ExpressiveIcons.SearchOutlined),
-    SETTINGS("Settings", ExpressiveIcons.Settings, ExpressiveIcons.SettingsOutlined),
-    ACCOUNT("Account", ExpressiveIcons.Account, ExpressiveIcons.AccountOutlined),
+enum class Destination(private val labelKey: Str, val icon: ImageVector, val outlineIcon: ImageVector) {
+    HOME(Str.NavHome, ExpressiveIcons.Home, ExpressiveIcons.HomeOutlined),
+    FOLLOWING(Str.NavFollowing, ExpressiveIcons.Following, ExpressiveIcons.FollowingOutlined),
+    BROWSE(Str.NavBrowse, ExpressiveIcons.Browse, ExpressiveIcons.BrowseOutlined),
+    SEARCH(Str.NavSearch, ExpressiveIcons.Search, ExpressiveIcons.SearchOutlined),
+    HISTORY(Str.NavHistory, ExpressiveIcons.History, ExpressiveIcons.HistoryOutlined),
+    SETTINGS(Str.NavSettings, ExpressiveIcons.Settings, ExpressiveIcons.SettingsOutlined),
+    ACCOUNT(Str.NavAccount, ExpressiveIcons.Account, ExpressiveIcons.AccountOutlined),
+    ;
+
+    val label: String get() = tr(labelKey)
 }
 
 internal sealed class Route {
@@ -195,7 +221,8 @@ fun App(
     // factory swap) is the intended usage; it can't be hoisted into remember{}.
     setSingletonImageLoaderFactory { context ->
         ImageLoader.Builder(context)
-            .components { add(KtorNetworkFetcherFactory()) }
+            // Its own client, with room for more than 5 downloads per host (see IMAGE_HTTP_CLIENT).
+            .components { add(KtorNetworkFetcherFactory(httpClient = { koin.get<HttpClient>(IMAGE_HTTP_CLIENT) })) }
             // Bound the on-heap decoded-image cache explicitly. Coil's default is 25% of
             // max heap; on this app's modest heap that competes with playback + chat and
             // feeds GC pauses, so cap it lower and leave the app room.
@@ -230,6 +257,7 @@ fun App(
         }
     }
     val railVm = rememberDesktopViewModel { koin.get<FollowedRailViewModel>() }
+    val retained = rememberRetainedScreens(koin)
     val followChanges = remember { koin.get<FollowStatus>().changes }
     LaunchedEffect(railVm, windowVisible) {
         if (!windowVisible) return@LaunchedEffect
@@ -244,13 +272,26 @@ fun App(
     }
     val themeVariant = ThemeVariant.fromKey(settings.theme)
     val shapeIntensity = ShapeIntensity.fromKey(settings.shapeIntensity)
-    val shell = rememberAppShellController(windowState, awtWindow)
+    val shell = rememberAppShellController(
+        windowState,
+        awtWindow,
+        initialChatOpen = settingsStore.settings.value.desktopChatOpen,
+        onChatOpenChanged = { open -> settingsStore.updateSettings { it.copy(desktopChatOpen = open) } },
+    )
     LaunchedEffect(shell) { snapshotFlow { windowState.placement }.collect { shell.onPlacementChanged(it) } }
 
     val updateManager = remember { koin.get<UpdateManager>() }
     val updateState by updateManager.state.collectAsState()
     var updateDismissed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (isPrimary) updateManager.checkForUpdates() }
+    // Which Skia backend (Direct3D, OpenGL, Metal or software) drew the first frame, once a
+    // run, so a report of jank can be read against it. Logging only; nothing is changed.
+    LaunchedEffect(Unit) {
+        if (!isPrimary) return@LaunchedEffect
+        withFrameNanos { }
+        val api = (awtWindow as? ComposeWindow)?.renderApi ?: return@LaunchedEffect
+        TimingLog.log("app.render_api", TimingFileSink.sinceProcessStartMs(), api.name)
+    }
 
     // The Windows animation-effects switch decides whether things move. Read at start and again
     // whenever the window regains focus, which is when someone who just flipped it comes back.
@@ -263,11 +304,54 @@ fun App(
     }
 
     val startScreen = remember { start.toStartScreen() }
-    var route by remember { mutableStateOf(startScreen.route) }
+    // Where the window is, with Back and Forward history (see NavHistory). Read route and
+    // destination in composition; long-lived callbacks read history.current instead.
+    val history = remember { NavHistory(NavEntry(startScreen.route, startScreen.tab)) }
+    val route = history.current.route
+    fun go(to: Route) = history.navigate(NavEntry(to, history.current.tab))
+    fun goTab(tab: Destination) = history.navigate(NavEntry(Route.Top, tab))
+    // Swaps the screen without a history entry: flipping channels, resuming from the tray.
+    fun swap(to: Route) = history.replace(NavEntry(to, history.current.tab))
+    // Back to wherever the viewer came from; a window that opened here goes to [fallback].
+    // Multi-stream is one session for the app, so its grid needs the claim every other way
+    // in takes. Back or Forward can land on a multi-stream entry while another window holds
+    // it: show the channel in its place instead of a second grid driving the same session.
+    fun claimLandedMulti() {
+        val r = history.current.route as? Route.Multi ?: return
+        if (registry.claimMultiGrid(windowId)) return
+        swap(if (r.login.isBlank()) Route.Top else Route.Channel(r.login))
+        registry.postNotice(tr(Str.MultiOpenElsewhere))
+    }
+    fun historyBack(): Boolean = history.back().also { if (it) claimLandedMulti() }
+    fun historyForward(): Boolean = history.forward().also { if (it) claimLandedMulti() }
+    fun goBack(fallback: Route) { if (!historyBack()) swap(fallback) }
+    // The window's live stream, owned here rather than by the stream screen so it can keep
+    // playing in the mini player while the viewer looks around (see LivePlayerHost).
+    val windowPlayback = remember(playback) { playback ?: koin.get<WindowPlayback>() }
+    val liveHost = rememberLivePlayerHost(
+        playback = windowPlayback,
+        newSession = { login -> koin.get<StreamViewModel> { parametersOf(login, windowPlayback) } },
+        // Read when the stream screen closes, by which time the window shows where it went.
+        leftFor = {
+            when (history.current.route) {
+                // Still on the stream: the screen closed because the window did.
+                is Route.Stream -> LeftFor.STOP
+                is Route.Multi, is Route.Vod -> LeftFor.ANOTHER_PLAYER
+                else -> LeftFor.BROWSING
+            }
+        },
+        enabled = { settingsStore.settings.value.miniPlayerOnLeave },
+    )
+    val dockedSession = liveHost.docked
+    // Leaves the stream screen and stops the stream: never docks.
+    fun stopStream(fallback: Route) {
+        liveHost.stopOnLeave()
+        goBack(fallback)
+    }
     val searchViewModel = rememberDesktopViewModel { koin.get<SearchViewModel>() }
     val searchState by searchViewModel.state.collectAsState()
     val searchFocus = remember { FocusRequester() }
-    var requestSearchFocus by remember { mutableStateOf(startScreen.tab == Destination.SEARCH) }
+    var requestSearchFocus by remember { mutableStateOf(false) }
     LaunchedEffect(startScreen) { startScreen.searchQuery?.let(searchViewModel::onQueryChange) }
     val windowNotice by registry.notice.collectAsState()
     LaunchedEffect(windowNotice) {
@@ -277,8 +361,12 @@ fun App(
     }
     PureTvDesktopTheme(variant = themeVariant, shapeIntensity = shapeIntensity) {
         val emoteFrameCache = remember { koin.get<EmoteFrameCache>() }
+        // Nothing on a minimized or hidden window is seen, so its clocks stop (audit D20).
+        val seen = windowVisible && !windowState.isMinimized
         // One clock for every animated emote in this window (see EmoteClock).
-        val emoteClock = rememberEmoteClock()
+        val emoteClock = rememberEmoteClock(running = seen)
+        // One clock for the LIVE pulse and the skeleton shimmer (see AmbientClock).
+        val ambientClock = rememberAmbientClock(running = seen)
         val streamPrewarm = remember {
             val cache = koin.get<PlayableStreamCache>()
             val prewarm: (String) -> Unit = { login -> cache.prewarm(login) }
@@ -291,11 +379,12 @@ fun App(
             LocalEmoteAnimation provides settings.animateEmotes,
             LocalEmoteFrameCache provides emoteFrameCache,
             LocalEmoteClock provides emoteClock,
+            LocalAmbientClock provides ambientClock,
             LocalStreamPrewarm provides streamPrewarm,
             // Decoration that loops (the LIVE pulse) stops while a video is playing.
-            LocalQuietMotion provides (route is Route.Stream || route is Route.Multi || route is Route.Vod),
+            // The mini player counts: it is a video playing.
+            LocalQuietMotion provides (route is Route.Stream || route is Route.Multi || route is Route.Vod || dockedSession != null),
         ) {
-            var destination by remember { mutableStateOf(startScreen.tab) }
             var railExpanded by remember { mutableStateOf(true) }
             val c = PureTvTheme.colors
             // The row a stream is opened from is remembered for channel flipping; entry
@@ -304,17 +393,41 @@ fun App(
 
             // What the rest of the app can ask of this window: a go-live toast opening a stream, a
             // card opening a screen, coming forward, showing the multi-stream grid.
-            val showTab: (Destination) -> Unit = { destination = it }
             // The OS title names the screen, so Alt+Tab tells the windows apart.
+            val destination = history.current.tab
             LaunchedEffect(route, destination) { registry.setTitle(windowId, windowTitle(slot, screenName(route, destination))) }
             // Ctrl (Cmd on macOS) held while a card is clicked opens it in a new window instead of here.
             val windowInfo = LocalWindowInfo.current
             fun ctrlHeld() = ShortcutKey.isHeld(windowInfo.keyboardModifiers)
             fun openChannel(login: String) {
-                if (ctrlHeld()) openInNewWindow(WindowDestination.Channel(login)) else route = Route.Channel(login)
+                if (ctrlHeld()) openInNewWindow(WindowDestination.Channel(login)) else go(Route.Channel(login))
+            }
+            // The channel name in a player's top bar. Leaving the player here takes fullscreen,
+            // theater and the mini player with it; a Ctrl-click keeps watching and opens the
+            // page in a new window instead.
+            fun openChannelFromPlayer(login: String) {
+                if (login.isBlank()) return
+                if (!ctrlHeld()) shell.exitImmersive()
+                openChannel(login)
             }
             fun openCategory(gameId: String, gameName: String) {
-                if (ctrlHeld()) openInNewWindow(WindowDestination.Category(gameId, gameName)) else route = Route.Category(gameId, gameName)
+                if (ctrlHeld()) openInNewWindow(WindowDestination.Category(gameId, gameName)) else go(Route.Category(gameId, gameName))
+            }
+            // Live cards, the hero, live rail rows and live follows play the stream directly.
+            // Already watching, another live follow from the rail swaps the stream in place.
+            fun watchStream(login: String) {
+                when {
+                    ctrlHeld() -> openInNewWindow(WindowDestination.Stream(login))
+                    history.current.route is Route.Stream -> swap(Route.Stream(login))
+                    else -> go(Route.Stream(login))
+                }
+            }
+            // What a click on a live channel in a list does is the viewer's call (Settings >
+            // Browsing). While a stream is already playing, another live follow swaps in
+            // place whatever the setting says: they are watching, and a page would stop it.
+            fun openStream(login: String) {
+                val pageFirst = LiveOpen.parse(settingsStore.settings.value.desktopLiveOpen) == LiveOpen.PAGE
+                if (pageFirst && history.current.route !is Route.Stream) openChannel(login) else watchStream(login)
             }
             DisposableEffect(registry, windowId) {
                 fun front() {
@@ -330,57 +443,88 @@ fun App(
                         val target = where.toStartScreen()
                         shell.exitImmersive()
                         flipOrigin.record(emptyList()) // opened from a notification or menu, not from a row
-                        route = target.route
                         // A screen opened on top of a tab keeps the tab; a tab destination switches to it.
-                        if (where is WindowDestination.Home || where is WindowDestination.Search || where is WindowDestination.Category) {
-                            showTab(target.tab)
-                        }
-                        if (where is WindowDestination.Search) {
-                            searchViewModel.onQueryChange(target.searchQuery.orEmpty())
-                            requestSearchFocus = true
-                        }
+                        val switchesTab = where is WindowDestination.Home || where is WindowDestination.Search || where is WindowDestination.Category
+                        history.navigate(NavEntry(target.route, if (switchesTab) target.tab else history.current.tab))
+                        if (where is WindowDestination.Search) searchViewModel.onQueryChange(target.searchQuery.orEmpty())
                     }
                     override fun bringToFront() = onUiThread { front() }
                     override fun openMultiGrid() = onUiThread {
                         if (!registry.claimMultiGrid(windowId)) return@onUiThread
                         shell.exitImmersive()
-                        if (route !is Route.Multi) route = Route.Multi("")
+                        if (history.current.route !is Route.Multi) go(Route.Multi(""))
                         front()
                     }
                 }
                 registry.attach(windowId, host)
                 onDispose { registry.detach(windowId, host) }
             }
-            // Window shortcuts are handled only by the window that has focus.
+            // Window shortcuts (see appShortcutFor) and the mouse's Back and Forward buttons.
+            // Only the window that has the keyboard (or the click) answers.
+            fun isPlayerRoute(r: Route) = r is Route.Stream || r is Route.Multi || r is Route.Vod
+            fun onShortcut(s: AppShortcut): Boolean {
+                val here = history.current.route
+                when (s) {
+                    AppShortcut.NewWindow -> openInNewWindow(WindowDestination.Home)
+                    AppShortcut.Back, AppShortcut.Forward -> {
+                        val can = if (s == AppShortcut.Back) history.canGoBack else history.canGoForward
+                        if (!can) return false
+                        // Leaving a player takes fullscreen, theater and the mini player with it.
+                        if (isPlayerRoute(here)) shell.exitImmersive()
+                        if (s == AppShortcut.Back) historyBack() else historyForward()
+                    }
+                    // Not over a playing video: these keys are the player's to leave alone.
+                    AppShortcut.Search -> {
+                        if (isPlayerRoute(here)) return false
+                        requestSearchFocus = true
+                        goTab(Destination.SEARCH)
+                    }
+                    AppShortcut.Settings -> {
+                        if (isPlayerRoute(here)) return false
+                        goTab(Destination.SETTINGS)
+                    }
+                }
+                return true
+            }
             DisposableEffect(awtWindow) {
                 val dispatcher = KeyEventDispatcher { e ->
-                    if (e.id != KeyEvent.KEY_PRESSED || !ShortcutKey.isDown(e) || e.isAltDown || e.isShiftDown) {
-                        return@KeyEventDispatcher false
-                    }
+                    if (e.id != KeyEvent.KEY_PRESSED) return@KeyEventDispatcher false
+                    val s = appShortcutFor(e.keyCode, shortcut = ShortcutKey.isDown(e), alt = e.isAltDown, shift = e.isShiftDown)
+                        ?: return@KeyEventDispatcher false
                     if (!AppWindows.handlesKeys(awtWindow)) return@KeyEventDispatcher false
-                    when (e.keyCode) {
-                        KeyEvent.VK_N -> openInNewWindow(WindowDestination.Home)
-                        KeyEvent.VK_K -> {
-                            shell.exitImmersive()
-                            destination = Destination.SEARCH
-                            route = Route.Top
-                            requestSearchFocus = true
-                        }
-                        else -> return@KeyEventDispatcher false
-                    }
-                    true
+                    onShortcut(s)
+                }
+                val mouse = AWTEventListener { event ->
+                    val e = event as? MouseEvent ?: return@AWTEventListener
+                    if (e.id != MouseEvent.MOUSE_RELEASED) return@AWTEventListener
+                    val s = appShortcutForMouseButton(e.button) ?: return@AWTEventListener
+                    val w = e.component as? AwtWindow ?: SwingUtilities.getWindowAncestor(e.component) ?: return@AWTEventListener
+                    // This window, or the click-through overlay it lays over its video.
+                    if (w !== awtWindow && !(w.owner === awtWindow && !w.focusableWindowState)) return@AWTEventListener
+                    if (onShortcut(s)) e.consume()
                 }
                 val kfm = KeyboardFocusManager.getCurrentKeyboardFocusManager()
                 kfm.addKeyEventDispatcher(dispatcher)
-                onDispose { kfm.removeKeyEventDispatcher(dispatcher) }
+                Toolkit.getDefaultToolkit().addAWTEventListener(mouse, AWTEvent.MOUSE_EVENT_MASK)
+                onDispose {
+                    kfm.removeKeyEventDispatcher(dispatcher)
+                    Toolkit.getDefaultToolkit().removeAWTEventListener(mouse)
+                }
             }
             // Closing a window other than the main one leaves no mini player or fullscreen behind.
             DisposableEffect(shell) { onDispose { if (!isPrimary) shell.exitImmersive() } }
             // Go-live toasts skip the channel that is open on screen. Multi-stream tells the
             // notifier about its own tiles (and clears them when it closes).
-            LaunchedEffect(route, windowVisible) {
+            LaunchedEffect(route, windowVisible, dockedSession) {
                 val r = route
-                onWatching(if (windowVisible && r is Route.Stream) r.login else null)
+                onWatching(
+                    when {
+                        !windowVisible -> null
+                        r is Route.Stream -> r.login
+                        // The mini player's channel is on screen too.
+                        else -> dockedSession?.login
+                    },
+                )
             }
             // One sleep timer for watching: it carries from a stream into multi-stream and back,
             // and is off again once PureTV is on any other screen.
@@ -389,16 +533,29 @@ fun App(
             val multiRunning by multiSession.current.collectAsState()
             // Streams in their own windows are being watched too, wherever the main window is, and so
             // is a stream in any other PureTV window: the timer stays while any of them watches.
-            LaunchedEffect(route) {
+            // The mini player is still watching: it keeps the window's player in use and the
+            // sleep timer running.
+            val miniUp = dockedSession != null
+            LaunchedEffect(route, miniUp) {
                 registry.setActivity(
                     windowId,
-                    playing = route is Route.Stream || route is Route.Vod,
-                    watching = route is Route.Stream || route is Route.Multi,
+                    playing = route is Route.Stream || route is Route.Vod || miniUp,
+                    watching = route is Route.Stream || route is Route.Multi || miniUp,
                 )
             }
             val allWindows by registry.windows.collectAsState()
             val watching = allWindows.any { it.watching } || multiRunning != null
             LaunchedEffect(watching) { if (!watching) sleep.set(0) }
+            // The player screens tick the timer, but a stream docked in the corner has none up:
+            // without this the docked stream played on past its time, and going back to it
+            // stopped it at once on the stale deadline. The expiry below closes the mini player.
+            val miniTicksSleep = miniUp && !isPlayerRoute(route)
+            LaunchedEffect(miniTicksSleep, sleep.ui.running) {
+                while (miniTicksSleep && sleep.ui.running) {
+                    delay(1_000)
+                    sleep.tick()
+                }
+            }
             // The timer ran out: whatever this window plays stops, wherever the timer was started.
             // Every window acts on each expiry once, whichever window's tick noticed it.
             val expiryGate = remember { SleepExpiryGate(sleep.expiryCount) }
@@ -407,10 +564,16 @@ fun App(
                 if (!expiryGate.take(expiries)) return@LaunchedEffect
                 shell.exitImmersive() // fullscreen, theater and the mini player
                 multiSession.end()
-                when (val r = route) {
-                    is Route.Stream -> route = Route.Channel(r.login)
-                    is Route.Vod -> route = Route.Channel(r.launch.channelLogin)
-                    is Route.Multi -> route = if (r.login.isBlank()) Route.Top else Route.Channel(r.login)
+                // A stream in the corner stops with the rest.
+                liveHost.close()
+                // In place: the player gives way to its channel, and Back still leads where it did.
+                when (val r = history.current.route) {
+                    is Route.Stream -> {
+                        liveHost.stopOnLeave()
+                        swap(Route.Channel(r.login))
+                    }
+                    is Route.Vod -> swap(Route.Channel(r.launch.channelLogin))
+                    is Route.Multi -> swap(if (r.login.isBlank()) Route.Top else Route.Channel(r.login))
                     else -> Unit
                 }
             }
@@ -434,20 +597,36 @@ fun App(
                     // Only while still on the Home the hide left: a go-live toast or a
                     // `--channel` launch that brought the window back has already opened
                     // its own stream, and that one wins.
-                    if (route == Route.Top) resumeRoute?.let { route = it }
+                    if (history.current.route == Route.Top) resumeRoute?.let { swap(it) }
                     resumeRoute = null
                     return@LaunchedEffect
                 }
                 // Streams in their own windows stop too: the session ends and its windows close.
                 if (isPrimary) multiSession.end()
-                val playing = route
+                // So does a stream in the mini player. The page under it is where the viewer
+                // was, so the window comes back there, without the stream.
+                liveHost.close()
+                val playing = history.current.route
                 if (playing is Route.Stream || playing is Route.Multi || playing is Route.Vod) {
                     shell.exitImmersive()
                     // Multi-stream ended with its session, so the window comes back on the stream it started from.
                     resumeRoute = if (playing is Route.Multi) Route.Stream(playing.login) else playing
-                    route = Route.Top
+                    // Stopped, not docked: nothing plays in the tray.
+                    if (playing is Route.Stream) liveHost.stopOnLeave()
+                    swap(Route.Top)
                 }
             }
+            // Turning the setting off closes a mini player that is up.
+            LaunchedEffect(settings.miniPlayerOnLeave) { liveHost.settingChanged(settings.miniPlayerOnLeave) }
+            // Another player opened while the mini player was up (a past broadcast, a clip,
+            // multi-stream): the live stream gives way. After the new screen has taken the
+            // player, as a stream replaced by a flip does, so the stop cannot reach it.
+            val anotherPlayer = route is Route.Multi || route is Route.Vod
+            SideEffect { if (anotherPlayer) liveHost.anotherPlayerOpened() }
+            // The mini player only shows in the normal window. A way out of a stream that left
+            // theater or fullscreen on would hide it and leave only its sound: put the window back.
+            val miniHidden = dockedSession != null && !isPlayerRoute(route) && shell.isImmersive
+            LaunchedEffect(miniHidden) { if (miniHidden) shell.exitImmersive() }
 
             val contextMenus = remember { ContextMenuHost() }
             Surface(modifier = Modifier.fillMaxSize(), color = c.surfaceLowest) {
@@ -466,8 +645,7 @@ fun App(
                             onSearchFocusRequested = { requestSearchFocus = false },
                             onQueryChange = {
                                 shell.exitImmersive()
-                                destination = Destination.SEARCH
-                                route = Route.Top
+                                goTab(Destination.SEARCH)
                                 searchViewModel.onQueryChange(it)
                             },
                             dark = themeVariant == ThemeVariant.DARK,
@@ -479,8 +657,12 @@ fun App(
                             signedIn = signedIn,
                             railExpanded = railExpanded,
                             onToggleRail = { railExpanded = !railExpanded },
-                            onSettings = { shell.exitImmersive(); destination = Destination.SETTINGS; route = Route.Top },
-                            onAccount = { shell.exitImmersive(); destination = Destination.ACCOUNT; route = Route.Top },
+                            onSettings = { shell.exitImmersive(); goTab(Destination.SETTINGS) },
+                            onAccount = { shell.exitImmersive(); goTab(Destination.ACCOUNT) },
+                            canGoBack = history.canGoBack,
+                            canGoForward = history.canGoForward,
+                            onBack = { onShortcut(AppShortcut.Back) },
+                            onForward = { onShortcut(AppShortcut.Forward) },
                         )
                         UpdateBanner(
                             state = if (updateDismissed) UpdateState.Idle else updateState,
@@ -491,7 +673,7 @@ fun App(
                             },
                             onOpenReleasePage = { url -> openInBrowser(url) },
                             onDismiss = { updateDismissed = true },
-                            updateLabel = if (updateManager.canSelfInstall) "Update" else "Download",
+                            updateLabel = tr(if (updateManager.canSelfInstall) Str.Update else Str.Download),
                         )
                     }
 
@@ -516,21 +698,20 @@ fun App(
                                 expanded = railExpanded,
                                 // Beside a playing video the width change is one step, not a sweep
                                 // that resizes the native surface on every frame.
-                                animateWidth = route !is Route.Stream && route !is Route.Multi && route !is Route.Vod,
+                                // The mini player too: a sweep would slide its video along every frame.
+                                animateWidth = route !is Route.Stream && route !is Route.Multi && route !is Route.Vod && dockedSession == null,
                                 selected = destination,
-                                onSelect = {
-                                    destination = it
-                                    route = Route.Top
-                                },
+                                onSelect = { goTab(it) },
                                 onOpenChannel = { login ->
                                     flipOrigin.record(emptyList()) // the rail has no row to flip through
                                     openChannel(login)
                                 },
-                                onResumeVod = { launch -> route = Route.Vod(launch) },
-                                onSignIn = {
-                                    destination = Destination.ACCOUNT
-                                    route = Route.Top
+                                onOpenStream = { login ->
+                                    flipOrigin.record(emptyList()) // the rail has no row to flip through
+                                    openStream(login)
                                 },
+                                onResumeVod = { launch -> go(Route.Vod(launch)) },
+                                onSignIn = { goTab(Destination.ACCOUNT) },
                             )
                         }
 
@@ -559,48 +740,58 @@ fun App(
                                 is Route.Stream -> StreamContent(
                                     koin = koin,
                                     channelLogin = r.login,
-                                    onBack = { route = if (r.backToDirectory) Route.Top else Route.Channel(r.login) },
-                                    onRequestSignIn = {
-                                        destination = Destination.ACCOUNT
-                                        route = Route.Top
+                                    // Back to wherever the stream was opened from; a window opened on it goes to its channel.
+                                    // Leaving takes theater and fullscreen with it, as Alt+Left does, so
+                                    // the page behind (and the mini player over it) is the normal window.
+                                    onBack = {
+                                        shell.exitImmersive()
+                                        goBack(Route.Channel(r.login))
                                     },
+                                    onRequestSignIn = { goTab(Destination.ACCOUNT) },
                                     // Channel flipping swaps the stream in place.
-                                    onFlip = { login -> route = r.copy(login = login) },
+                                    onFlip = { login -> swap(Route.Stream(login)) },
                                     onOpenMultiView = {
                                         shell.exitImmersive()
                                         if (registry.claimMultiGrid(windowId)) {
-                                            route = Route.Multi(r.login)
+                                            go(Route.Multi(r.login))
                                         } else {
                                             // Multi-stream is one session: it is open in another window.
-                                            registry.postNotice("Multi-stream is open in another window.")
+                                            registry.postNotice(tr(Str.MultiOpenElsewhere))
                                             registry.showMultiGridHolder(except = windowId)
                                         }
                                     },
                                     sleep = sleep,
+                                    onOpenChannel = { openChannelFromPlayer(r.login) },
+                                    live = liveHost,
+                                    onStop = { stopStream(Route.Channel(r.login)) },
                                 )
                                 is Route.Multi -> MultiViewContent(
                                     koin = koin,
                                     initialLogin = r.login,
-                                    onBack = { route = if (r.login.isBlank()) Route.Top else Route.Channel(r.login) },
-                                    onWatchSingle = { login -> route = Route.Stream(login) },
+                                    onBack = { goBack(if (r.login.isBlank()) Route.Top else Route.Channel(r.login)) },
+                                    onWatchSingle = { login -> go(Route.Stream(login)) },
                                     sleep = sleep,
-                                    onRequestSignIn = {
-                                        destination = Destination.ACCOUNT
-                                        route = Route.Top
-                                    },
+                                    onRequestSignIn = { goTab(Destination.ACCOUNT) },
                                 )
-                                is Route.Vod -> VodPlayerContent(
-                                    koin = koin,
-                                    launch = r.launch,
-                                    onBack = { route = Route.Channel(r.launch.channelLogin) },
-                                )
+                                // Keyed by what plays, so a clip's "Watch full video" (one Vod route to
+                                // another) builds a fresh screen rather than one holding the clip's handlers.
+                                is Route.Vod -> key(r.launch.playerKey) {
+                                    VodPlayerContent(
+                                        koin = koin,
+                                        launch = r.launch,
+                                        onBack = { goBack(Route.Channel(r.launch.channelLogin)) },
+                                        onOpenChannel = { openChannelFromPlayer(r.launch.channelLogin) },
+                                        onWatchVod = { launch -> go(Route.Vod(launch)) },
+                                    )
+                                }
                                 is Route.Channel -> RouteTransition(routeKey, direction) {
                                     ChannelContent(
                                         koin = koin,
                                         channelLogin = r.login,
-                                        onWatch = { route = Route.Stream(r.login) },
-                                        onPlayVod = { launch -> route = Route.Vod(launch) },
-                                        onBack = { route = Route.Top },
+                                        onWatch = { go(Route.Stream(r.login)) },
+                                        onPlayVod = { launch -> go(Route.Vod(launch)) },
+                                        onPlayClip = { clip -> go(Route.Vod(VodLaunch.forClip(clip))) },
+                                        onBack = { goBack(Route.Top) },
                                     )
                                 }
                                 is Route.Category -> RouteTransition(routeKey, direction) {
@@ -608,21 +799,22 @@ fun App(
                                         koin = koin,
                                         gameId = r.gameId,
                                         gameName = r.gameName,
-                                        onOpenChannel = { login -> openChannel(login) },
-                                        onBack = { route = Route.Top },
+                                        onOpenStream = { login -> openStream(login) },
+                                        onBack = { goBack(Route.Top) },
                                     )
                                 }
                                 Route.Top -> RouteTransition(routeKey, direction) { when (destination) {
                                     Destination.HOME -> HomeContent(
                                         koin = koin,
+                                        viewModel = retained.home(),
+                                        gridState = retained.homeGrid,
+                                        stagger = retained.homeStagger,
                                         onOpenChannel = { login -> openChannel(login) },
-                                        onWatchLive = { login ->
-                                            if (ctrlHeld()) openInNewWindow(WindowDestination.Stream(login))
-                                            else route = Route.Stream(login, backToDirectory = true)
-                                        },
-                                        onResumeVod = { launch -> route = Route.Vod(launch) },
+                                        onOpenStream = { login -> openStream(login) },
+                                        onResumeVod = { launch -> go(Route.Vod(launch)) },
                                         onOpenCategory = { gameId, gameName -> openCategory(gameId, gameName) },
-                                        onOpenBrowse = { destination = Destination.BROWSE },
+                                        onOpenBrowse = { goTab(Destination.BROWSE) },
+                                        onSignIn = { goTab(Destination.ACCOUNT) },
                                     )
                                     Destination.FOLLOWING -> FollowingContent(
                                         viewModel = railVm,
@@ -630,20 +822,65 @@ fun App(
                                             flipOrigin.record(emptyList()) // flips use the live follows
                                             openChannel(login)
                                         },
-                                        onSignIn = { destination = Destination.ACCOUNT },
+                                        onOpenStream = { login ->
+                                            flipOrigin.record(emptyList()) // flips use the live follows
+                                            openStream(login)
+                                        },
+                                        onSignIn = { goTab(Destination.ACCOUNT) },
+                                        gridState = retained.followingGrid,
                                     )
-                                    Destination.BROWSE -> BrowseContent(koin = koin, onOpenCategory = { gameId, gameName -> openCategory(gameId, gameName) })
+                                    Destination.BROWSE -> BrowseContent(
+                                        koin = koin,
+                                        onOpenCategory = { gameId, gameName -> openCategory(gameId, gameName) },
+                                        viewModel = retained.browse(),
+                                        gridState = retained.browseGrid,
+                                    )
                                     Destination.SEARCH -> SearchContent(
+                                        onOpenStream = { login ->
+                                            flipOrigin.record(emptyList())
+                                            openStream(login)
+                                        },
                                         viewModel = searchViewModel,
                                         onOpenChannel = { login ->
-                                            flipOrigin.record(emptyList()) // search results are not a row to flip through
+                                            flipOrigin.record(emptyList())
                                             openChannel(login)
                                         },
-                                        onOpenCategory = { gameId, gameName -> openCategory(gameId, gameName) },
+                                        onOpenCategory = { gameId, gameName ->
+                                            openCategory(gameId, gameName)
+                                        },
+                                    )
+                                    Destination.HISTORY -> HistoryContent(
+                                        viewModel = rememberDesktopViewModel { koin.get<HistoryViewModel>() },
+                                        onOpen = { target ->
+                                            flipOrigin.record(emptyList()) // history is not a row to flip through
+                                            target.toRoute()?.let { go(it) }
+                                        },
                                     )
                                     Destination.SETTINGS -> SettingsContent(koin = koin, onExit = onQuit)
                                     Destination.ACCOUNT -> LoginContent(koin = koin)
                                 } }
+                            }
+
+                            // The stream the viewer left, still playing, over the page in the
+                            // bottom-right corner (see LiveMiniPlayer). Only in the normal window:
+                            // fullscreen, theater and the shrunken window are a stream screen's.
+                            val mini = dockedSession
+                            if (mini != null && !isPlayerRoute(route) && !shell.isImmersive) {
+                                LiveMiniPlayer(
+                                    host = liveHost,
+                                    session = mini,
+                                    onExpand = {
+                                        liveHost.expandTarget()?.let { login ->
+                                            flipOrigin.record(emptyList()) // not opened from a row
+                                            go(Route.Stream(login))
+                                        }
+                                    },
+                                    onClose = { liveHost.close() },
+                                    sleepWarning = sleep.ui.warning,
+                                    sleepRunning = sleep.ui.running,
+                                    onActivity = { sleep.onActivity() },
+                                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                                )
                             }
                         }
                     }
@@ -682,6 +919,10 @@ private fun CustomTitleBar(
     onToggleRail: () -> Unit,
     onSettings: () -> Unit,
     onAccount: () -> Unit,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
 ) {
     LaunchedEffect(requestSearchFocus) {
         if (requestSearchFocus) {
@@ -732,6 +973,8 @@ private fun CustomTitleBar(
             }
         }
 
+        WinButton(onClick = onBack, enabled = canGoBack) { NavArrow(ExpressiveIcons.Back, tr(Str.Back)) }
+        WinButton(onClick = onForward, enabled = canGoForward) { NavArrow(ExpressiveIcons.Forward, tr(Str.Forward)) }
         Box(Modifier.weight(1.7f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
             SearchField(query, onQueryChange, searchFocus, Modifier.widthIn(max = 354.dp))
         }
@@ -815,7 +1058,7 @@ private const val NOTICE_MS = 5_000L
  * needing a different icon.
  */
 @Composable
-private fun WinButton(onClick: () -> Unit, isClose: Boolean = false, content: @Composable () -> Unit) {
+private fun WinButton(onClick: () -> Unit, isClose: Boolean = false, enabled: Boolean = true, content: @Composable () -> Unit) {
     val c = PureTvTheme.colors
     val interaction = remember { MutableInteractionSource() }
     Box(
@@ -828,9 +1071,29 @@ private fun WinButton(onClick: () -> Unit, isClose: Boolean = false, content: @C
                 hoverRadius = PureTvTheme.shapes.pillMorph,
                 color = Color.Transparent,
                 hoverColor = if (isClose) c.errorContainer else c.surfaceHigh,
+                enabled = enabled,
             ),
         contentAlignment = Alignment.Center,
     ) { content() }
+}
+
+/** A Back or Forward arrow, sized to sit with the window buttons' line glyphs. */
+@Composable
+private fun NavArrow(icon: ImageVector, description: String) {
+    Icon(icon, description, tint = PureTvTheme.colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+}
+
+/** A plus: open another PureTV window (Ctrl+N). */
+@Composable
+private fun NewWindowIcon() {
+    val color = PureTvTheme.colors.onSurfaceVariant
+    Box(
+        Modifier.size(14.dp).drawBehind {
+            val w = 1.5.dp.toPx()
+            drawLine(color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = w)
+            drawLine(color, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), strokeWidth = w)
+        },
+    )
 }
 
 @Composable
@@ -881,6 +1144,7 @@ private fun NavigationRail(
     selected: Destination,
     onSelect: (Destination) -> Unit,
     onOpenChannel: (String) -> Unit,
+    onOpenStream: (String) -> Unit,
     onResumeVod: (VodLaunch) -> Unit,
     onSignIn: () -> Unit,
 ) {
@@ -922,10 +1186,10 @@ private fun NavigationRail(
                 hoverColor = c.primary,
                 icon = ExpressiveIcons.Resume,
                 iconTint = c.onPrimaryContainer,
-                contentDescription = "Resume watching",
+                contentDescription = tr(Str.ResumeWatching),
             ) {
                 Text(
-                    "Resume",
+                    tr(Str.Resume),
                     style = MaterialTheme.typography.labelLarge,
                     color = c.onPrimaryContainer,
                     maxLines = 1,
@@ -935,7 +1199,7 @@ private fun NavigationRail(
             Spacer(Modifier.height(16.dp))
         }
 
-        listOf(Destination.HOME, Destination.FOLLOWING, Destination.BROWSE).forEach { dest ->
+        listOf(Destination.HOME, Destination.FOLLOWING, Destination.BROWSE, Destination.HISTORY).forEach { dest ->
             val isSelected = dest == selected
             val liveCount = railState.live.size
             RailRow(
@@ -966,7 +1230,6 @@ private fun NavigationRail(
                     modifier = Modifier.weight(1f, fill = false),
                 )
             }
-            Spacer(Modifier.height(4.dp))
         }
 
         // The live-follow list is the rail's reason to be wide. Collapsed, it would

@@ -97,6 +97,7 @@ class ReleasablePlayer(private val inner: DesktopPlayer) : DesktopPlayer {
     override val supportsUpscaling: Boolean get() = inner.supportsUpscaling
 
     override fun play(streamUrl: String, lowLatency: Boolean) { if (!gone.get()) inner.play(streamUrl, lowLatency) }
+    override fun playAt(streamUrl: String, startMs: Long) { if (!gone.get()) inner.playAt(streamUrl, startMs) }
     override fun pause() { if (!gone.get()) inner.pause() }
     override fun resume() { if (!gone.get()) inner.resume() }
     override fun togglePlayPause() { if (!gone.get()) inner.togglePlayPause() }
@@ -104,11 +105,13 @@ class ReleasablePlayer(private val inner: DesktopPlayer) : DesktopPlayer {
     override fun seekTo(positionMs: Long) { if (!gone.get()) inner.seekTo(positionMs) }
     override fun setVolume(volume: Int) { if (!gone.get()) inner.setVolume(volume) }
     override fun toggleMute() { if (!gone.get()) inner.toggleMute() }
+    override fun setSpeed(speed: Float) { if (!gone.get()) inner.setSpeed(speed) }
     override fun attachToPanel(panel: Component) { if (!gone.get()) inner.attachToPanel(panel) }
     override fun detachFromPanel() { if (!gone.get()) inner.detachFromPanel() }
     override fun renderStatsOverlay(show: Boolean) { if (!gone.get()) inner.renderStatsOverlay(show) }
     override fun setUpscaling(mode: UpscalingMode) { if (!gone.get()) inner.setUpscaling(mode) }
     override fun setAudioLevelling(level: AudioLevelling?) { if (!gone.get()) inner.setAudioLevelling(level) }
+    override fun reapplyVolume() { if (!gone.get()) inner.reapplyVolume() }
     override val videoOutputs get() = inner.videoOutputs
     override val rtxStatus get() = inner.rtxStatus
     override val supportsRtxVideo: Boolean get() = inner.supportsRtxVideo

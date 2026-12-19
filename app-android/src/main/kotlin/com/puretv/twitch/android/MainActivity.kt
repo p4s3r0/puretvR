@@ -18,10 +18,12 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.navigation.compose.rememberNavController
+import com.puretv.twitch.core.link.TwitchLinkParser
 import com.puretv.twitch.android.notify.GoLiveMonitor
 import com.puretv.twitch.android.notify.GoLiveNotifications
 import com.puretv.twitch.android.player.BackgroundPlayback
 import com.puretv.twitch.android.player.TwitchPlayer
+import com.puretv.twitch.android.player.PowerSaveMode
 import com.puretv.twitch.android.update.AndroidUpdateManager
 import com.puretv.twitch.android.ui.RootScreen
 import com.puretv.twitch.android.ui.Routes
@@ -83,6 +85,8 @@ class MainActivity : ComponentActivity() {
     private val themeVariant = mutableStateOf(ThemeVariant.VIOLET_DUSK)
     private val shapeIntensity = mutableStateOf(ShapeIntensity.EXPRESSIVE)
     private val animateEmotes = mutableStateOf(true)
+    // Battery saver keeps emotes still, whatever the setting says.
+    private val powerSave = mutableStateOf(false)
 
     // A settings read is never worth losing the Activity for, so failures land
     // in the log and the default theme stays.
@@ -135,6 +139,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        restoreLastTheme()
         observeTheme()
 
         // A restored Activity (process death, Recents) still holds the intent it was
@@ -169,7 +174,7 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(
                 LocalIsInPip provides isInPipState.value,
                 LocalSkipPipForNextLeave provides { openingOwnScreen = true },
-                LocalAnimateEmotes provides animateEmotes.value,
+                LocalAnimateEmotes provides (animateEmotes.value && !powerSave.value),
             ) {
                 PureTvTheme(
                     variant = themeVariant.value,
@@ -198,7 +203,29 @@ class MainActivity : ComponentActivity() {
      * variant arrives as plain Compose state instead, with the standard palette
      * showing until it does.
      */
+    /**
+     * The theme the app last ran with, from a small plain preferences file. The real
+     * setting lives in the encrypted store, which is built off the main thread and
+     * arrives a moment after the first frame, so a viewer on another palette saw the
+     * default one flash first. Reading this file costs about a millisecond.
+     */
+    private fun restoreLastTheme() {
+        val saved = getSharedPreferences(THEME_CACHE, MODE_PRIVATE)
+        saved.getString(THEME_KEY, null)?.let { themeVariant.value = ThemeVariant.fromKey(it) }
+        saved.getString(SHAPE_KEY, null)?.let { shapeIntensity.value = ShapeIntensity.fromKey(it) }
+    }
+
+    private fun rememberTheme(theme: String, shape: String) {
+        val saved = getSharedPreferences(THEME_CACHE, MODE_PRIVATE)
+        if (saved.getString(THEME_KEY, null) == theme && saved.getString(SHAPE_KEY, null) == shape) return
+        saved.edit().putString(THEME_KEY, theme).putString(SHAPE_KEY, shape).apply()
+    }
+
     private fun observeTheme() {
+        uiScope.launch {
+            val mode = withContext(Dispatchers.IO) { getKoin().get<PowerSaveMode>() }
+            mode.on.collect { powerSave.value = it }
+        }
         uiScope.launch {
             val store = withContext(Dispatchers.IO) { getKoin().get<AppSettingsStore>() }
             store.flow
@@ -212,12 +239,13 @@ class MainActivity : ComponentActivity() {
                         isAppearanceLightNavigationBars = light
                     }
                     shapeIntensity.value = ShapeIntensity.fromKey(settings.shapeIntensity)
+                    rememberTheme(settings.theme, settings.shapeIntensity)
                     animateEmotes.value = settings.animateEmotes
                 }
         }
     }
 
-    /** A go-live notification tapped while PureTV was already running (singleTop). */
+    /** A go-live notification or a link tapped while PureTV was already running (singleTop). */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -225,19 +253,32 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Reads where a go-live notification wants to go, once: the extras are removed
+     * Reads where a go-live notification or a link wants to go, once: the extras (and link) are removed
      * so nothing that re-reads this intent later opens it again.
      */
     private fun takeOpenRequest(intent: Intent?) {
         intent ?: return
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        val channel = intent.getStringExtra(GoLiveNotifications.EXTRA_OPEN_CHANNEL)?.takeIf { it.isNotBlank() }
+        // The extra comes from our own go-live notification, but any app, and since the
+        // twitch.tv link filters any web page (through an intent:// URL), can set it on
+        // an intent to this Activity. So it is honoured only off a link intent, and only
+        // as a real Twitch login: it becomes a route and an IRC JOIN.
+        val channel = intent.getStringExtra(GoLiveNotifications.EXTRA_OPEN_CHANNEL)
+            ?.takeIf { intent.action != Intent.ACTION_VIEW }
+            ?.trim()?.lowercase()
+            ?.takeIf { TwitchLinkParser.isValidLogin(it) }
         val following = intent.getBooleanExtra(GoLiveNotifications.EXTRA_OPEN_FOLLOWING, false)
         intent.removeExtra(GoLiveNotifications.EXTRA_OPEN_CHANNEL)
         intent.removeExtra(GoLiveNotifications.EXTRA_OPEN_FOLLOWING)
+        // A twitch.tv or puretv:// link (see the intent filters in the manifest). Only
+        // links the shared parser understands get through; the link screen looks them up.
+        val link = intent.takeIf { it.action == Intent.ACTION_VIEW }?.dataString
+            ?.takeIf { TwitchLinkParser.parse(it) != null }
+        if (link != null) intent.data = null
         when {
             channel != null -> pendingOpen.value = Routes.stream(channel)
             following -> pendingOpen.value = Routes.FOLLOWING
+            link != null -> pendingOpen.value = Routes.link(link)
         }
     }
 
@@ -326,7 +367,7 @@ class MainActivity : ComponentActivity() {
         // window closed where that removes the task), so background play ends too:
         // drop the media session first so it never outlives the player it drives.
         if (isFinishing) {
-            backgroundPlayback.stopService()
+            backgroundPlayback.onAppClosed()
             twitchPlayer.release()
         }
         super.onDestroy()
@@ -347,5 +388,8 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "MainActivity"
+        const val THEME_CACHE = "last_theme"
+        const val THEME_KEY = "theme"
+        const val SHAPE_KEY = "shape"
     }
 }

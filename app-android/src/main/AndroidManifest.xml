@@ -41,9 +41,12 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.PureTv">
 
+        <!-- adjustResize: before Android 11 the keyboard is only reported to an
+             edge-to-edge app as an inset in this mode, which the chat composer needs. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
+            android:windowSoftInputMode="adjustResize"
             android:exported="true"
             android:launchMode="singleTop"
             android:supportsPictureInPicture="true"
@@ -53,6 +56,32 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Twitch links (channels, videos, clips). No autoVerify: these aren't
+                 our domains, so Android offers PureTV in the chooser, or the viewer
+                 turns the links on under App info > Open by default. The link is
+                 checked again by the shared parser before anything opens. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="twitch.tv" />
+                <data android:host="www.twitch.tv" />
+                <data android:host="m.twitch.tv" />
+                <data android:host="clips.twitch.tv" />
+            </intent-filter>
+
+            <!-- PureTV's own links: puretv://channel/<login>, puretv://video/<id>?t=1h2m3s, puretv://clip/<slug>. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="puretv" android:host="channel" />
+                <data android:scheme="puretv" android:host="video" />
+                <data android:scheme="puretv" android:host="clip" />
             </intent-filter>
         </activity>
 

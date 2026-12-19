@@ -1,28 +1,35 @@
 package com.puretv.twitch.desktop.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.VectorConverter
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.AnimationVector
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -33,29 +40,43 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
+import com.puretv.twitch.core.vod.BarStretch
 import com.puretv.twitch.desktop.ui.theme.PureTvMotion
 import com.puretv.twitch.desktop.ui.theme.PureTvTheme
 import com.puretv.twitch.desktop.ui.theme.PureTvType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * The Material 3 Expressive component vocabulary.
@@ -74,10 +95,15 @@ import com.puretv.twitch.desktop.ui.theme.PureTvType
 
 /**
  * Clip + fill a surface whose corner radius animates between [restRadius] and
- * [hoverRadius] (and optionally [pressRadius]) on a spring with overshoot.
+ * [hoverRadius] (and optionally [pressRadius]) on a spring.
  *
  * Pass the SAME [interaction] you give `clickable`/`hoverable` so hover, press
  * and focus all read from one source.
+ *
+ * Every animated value is read only in the layer and draw phases, so a hover or press
+ * costs layer updates and a redraw of this surface, never a recomposition or relayout of
+ * the card around it. One coroutine follows the interactions; animations run only while
+ * something is changing.
  *
  * @param restRadius corner radius at rest.
  * @param hoverRadius corner radius while hovered. Deliberately allowed to be
@@ -88,6 +114,9 @@ import com.puretv.twitch.desktop.ui.theme.PureTvType
  * @param borderWidth outline width, or 0.dp for none.
  * @param lift how far the surface rises on hover. Runs in a graphics layer, so it
  *   never triggers relayout of anything around it.
+ * @param bouncy whether the corner overshoots ([PureTvMotion.morph]). Large surfaces
+ *   (cards, box art) pass false: an overshooting corner on a big card reads as a wobble,
+ *   so they settle on the same spring without the bounce.
  */
 fun Modifier.expressiveSurface(
     interaction: MutableInteractionSource,
@@ -101,61 +130,17 @@ fun Modifier.expressiveSurface(
     hoverBorderColor: Color = borderColor,
     lift: Dp = 0.dp,
     pressScale: Float = PureTvMotion.PressScale,
-): Modifier = composed {
-    val hovered by interaction.collectIsHoveredAsState()
-    val pressed by interaction.collectIsPressedAsState()
-
-    val radius by animateDpAsState(
-        targetValue = when {
-            pressed -> pressRadius
-            hovered -> hoverRadius
-            else -> restRadius
-        },
-        animationSpec = PureTvMotion.morph(),
-        label = "morphRadius",
-    )
-    val fill by animateColorAsState(
-        targetValue = if (hovered) hoverColor else color,
-        animationSpec = PureTvMotion.effectsFast(),
-        label = "morphFill",
-    )
-    val stroke by animateColorAsState(
-        targetValue = if (hovered) hoverBorderColor else borderColor,
-        animationSpec = PureTvMotion.effectsFast(),
-        label = "morphStroke",
-    )
-    val rise by animateDpAsState(
-        targetValue = if (hovered) -lift else 0.dp,
-        animationSpec = PureTvMotion.hover(),
-        label = "morphLift",
-    )
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) pressScale else 1f,
-        animationSpec = PureTvMotion.press(),
-        label = "morphScale",
-    )
-
-    // Radii can animate below zero on an overshooting spring; RoundedCornerShape
-    // rejects negatives, so clamp before it reaches the shape.
-    val shape = RoundedCornerShape(radius.coerceAtLeast(0.dp))
-
-    this
-        .graphicsLayer {
-            translationY = rise.toPx()
-            scaleX = scale
-            scaleY = scale
-        }
-        .clip(shape)
-        .background(fill)
-        .then(if (borderWidth > 0.dp) Modifier.border(borderWidth, stroke, shape) else Modifier)
-}
+    bouncy: Boolean = true,
+): Modifier = expressiveSurfaceImpl(
+    interaction, restRadius, hoverRadius, pressRadius, color, hoverColor, borderWidth, borderColor,
+    hoverBorderColor, lift, pressScale, bouncy, focusRadius = null, enabled = true,
+)
 
 /**
  * The whole interactive package: [expressiveSurface] plus hover tracking, the
  * hand cursor, a focus ring and a click handler, wired to one interaction source.
  * Most components below are a thin layer over this.
  */
-@Composable
 fun Modifier.expressiveClickable(
     interaction: MutableInteractionSource,
     onClick: () -> Unit,
@@ -170,29 +155,203 @@ fun Modifier.expressiveClickable(
     lift: Dp = 0.dp,
     pressScale: Float = PureTvMotion.PressScale,
     enabled: Boolean = true,
-): Modifier {
-    val focused by interaction.collectIsFocusedAsState()
-    // Enabling (Load more once a page lands, Watch once a channel goes live) eases in rather than snapping.
-    val enabledAlpha by animateFloatAsState(if (enabled) 1f else 0.38f, PureTvMotion.effects(), label = "enabledAlpha")
-    return this
-        .graphicsLayer { alpha = enabledAlpha }
-        .focusRing(focused, cornerRadius = restRadius)
-        .expressiveSurface(
-            interaction = interaction,
-            restRadius = restRadius,
-            hoverRadius = hoverRadius,
-            pressRadius = pressRadius,
-            color = color,
-            hoverColor = hoverColor,
-            borderWidth = borderWidth,
-            borderColor = borderColor,
-            hoverBorderColor = hoverBorderColor,
-            lift = lift,
-            pressScale = pressScale,
-        )
-        .hoverable(interaction, enabled = enabled)
-        .handCursor()
-        .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
+    bouncy: Boolean = true,
+): Modifier = this
+    .expressiveSurfaceImpl(
+        interaction, restRadius, hoverRadius, pressRadius, color, hoverColor, borderWidth, borderColor,
+        hoverBorderColor, lift, pressScale, bouncy, focusRadius = restRadius, enabled = enabled,
+    )
+    .hoverable(interaction, enabled = enabled)
+    .handCursor()
+    .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
+
+/**
+ * The channel name (with its avatar) in a player's top bar, as the way to the channel
+ * page. A soft surface rises under it on hover, as on the history rows, so it reads as
+ * something to click without becoming one more button in a crowded bar. Over the video
+ * ([floating]) the bar has no fill of its own, so the hover is a light veil instead.
+ */
+fun Modifier.topBarChannelLink(onClick: () -> Unit, floating: Boolean): Modifier = composed {
+    val interaction = remember { MutableInteractionSource() }
+    val c = PureTvTheme.colors
+    val shapes = PureTvTheme.shapes
+    expressiveClickable(
+        interaction = interaction,
+        onClick = onClick,
+        restRadius = shapes.sm,
+        hoverRadius = shapes.md,
+        hoverColor = if (floating) c.onSurface.copy(alpha = 0.12f) else c.surfaceHigh,
+    )
+}
+
+/**
+ * [expressiveSurface], and for [expressiveClickable] the enabled fade and the focus ring
+ * ([focusRadius] non-null). One composed modifier holding one [SurfaceMotion]: the old
+ * version stacked three composed modifiers with seven animate*AsState and three
+ * collect*AsState, about ten coroutines a control, and read radius and fill in
+ * composition, so every frame of a hover rebuilt the clip, background and border.
+ */
+private fun Modifier.expressiveSurfaceImpl(
+    interaction: MutableInteractionSource,
+    restRadius: Dp,
+    hoverRadius: Dp,
+    pressRadius: Dp,
+    color: Color,
+    hoverColor: Color,
+    borderWidth: Dp,
+    borderColor: Color,
+    hoverBorderColor: Color,
+    lift: Dp,
+    pressScale: Float,
+    bouncy: Boolean,
+    focusRadius: Dp?,
+    enabled: Boolean,
+): Modifier = composed {
+    val scope = rememberCoroutineScope()
+    val motion = remember(interaction) { SurfaceMotion(restRadius, color, borderColor, enabled) }
+    // With no border there is no stroke to ease, whatever colours were passed.
+    val strokeHover = if (borderWidth > 0.dp) hoverBorderColor else borderColor
+    val targets = SurfaceTargets(
+        restRadius, hoverRadius, pressRadius, color, hoverColor, borderColor, strokeHover,
+        lift, pressScale, bouncy, enabled,
+    )
+    // Runs after each composition of the caller (a colour, a selection or enabled changed);
+    // hover and press retarget from the interaction collector below without composing.
+    SideEffect { motion.update(scope, targets) }
+    LaunchedEffect(motion) { motion.follow(interaction, scope) }
+
+    val ringColor = PureTvTheme.colors.primary
+    val outer = if (focusRadius == null) {
+        Modifier
+    } else {
+        Modifier
+            .graphicsLayer { alpha = motion.enabledAlpha.value }
+            .drawWithContent {
+                drawContent()
+                val ring = motion.focus.value
+                if (ring > 0f) {
+                    val inset = (-3).dp.toPx()
+                    val stroke = 2.dp.toPx()
+                    drawRoundRect(
+                        color = ringColor.copy(alpha = ring),
+                        topLeft = Offset(inset + stroke / 2, inset + stroke / 2),
+                        size = Size(size.width - 2 * inset - stroke, size.height - 2 * inset - stroke),
+                        cornerRadius = CornerRadius(focusRadius.toPx()),
+                        style = Stroke(width = stroke),
+                    )
+                }
+            }
+    }
+    this
+        .then(outer)
+        .graphicsLayer {
+            translationY = motion.rise.value.dp.toPx()
+            scaleX = motion.scale.value
+            scaleY = motion.scale.value
+            // Radii can animate below zero on an overshooting spring; RoundedCornerShape
+            // rejects negatives, so clamp before it reaches the shape.
+            shape = RoundedCornerShape(motion.radius.value.coerceAtLeast(0f).dp)
+            clip = true
+        }
+        .drawWithContent {
+            val fill = motion.fill.value
+            if (fill.alpha > 0f) drawRect(fill)
+            drawContent()
+            // As Modifier.border draws a rounded rectangle: a centred stroke inset by half its width.
+            if (borderWidth > 0.dp) {
+                val stroke = borderWidth.toPx()
+                val half = stroke / 2
+                drawRoundRect(
+                    color = motion.stroke.value,
+                    topLeft = Offset(half, half),
+                    size = Size(size.width - stroke, size.height - stroke),
+                    cornerRadius = CornerRadius((motion.radius.value.coerceAtLeast(0f).dp.toPx() - half).coerceAtLeast(0f)),
+                    style = Stroke(width = stroke),
+                )
+            }
+        }
+}
+
+/** What a surface eases toward; compared as a whole so an unchanged recomposition costs nothing. */
+private data class SurfaceTargets(
+    val restRadius: Dp,
+    val hoverRadius: Dp,
+    val pressRadius: Dp,
+    val color: Color,
+    val hoverColor: Color,
+    val borderColor: Color,
+    val hoverBorderColor: Color,
+    val lift: Dp,
+    val pressScale: Float,
+    val bouncy: Boolean,
+    val enabled: Boolean,
+)
+
+/** The animated state of one surface. Values are snapshot state, read in layer and draw only. */
+private class SurfaceMotion(restRadius: Dp, color: Color, borderColor: Color, enabled: Boolean) {
+    val radius = Animatable(restRadius.value)
+    val fill = Animatable(color, Color.VectorConverter(color.colorSpace))
+    val stroke = Animatable(borderColor, Color.VectorConverter(borderColor.colorSpace))
+    val rise = Animatable(0f)
+    val scale = Animatable(1f, visibilityThreshold = PureTvMotion.ScaleThreshold)
+    val enabledAlpha = Animatable(if (enabled) 1f else 0.38f)
+    val focus = Animatable(0f)
+
+    private var targets: SurfaceTargets? = null
+    private val hovers = ArrayList<HoverInteraction.Enter>()
+    private val presses = ArrayList<PressInteraction.Press>()
+    private val focuses = ArrayList<FocusInteraction.Focus>()
+
+    fun update(scope: CoroutineScope, new: SurfaceTargets) {
+        if (new == targets) return
+        targets = new
+        retarget(scope)
+    }
+
+    /** Tracks hover, press and focus as collectIs*AsState do, without composing on each change. */
+    suspend fun follow(interaction: MutableInteractionSource, scope: CoroutineScope) {
+        interaction.interactions.collect { i ->
+            when (i) {
+                is HoverInteraction.Enter -> hovers += i
+                is HoverInteraction.Exit -> hovers -= i.enter
+                is PressInteraction.Press -> presses += i
+                is PressInteraction.Release -> presses -= i.press
+                is PressInteraction.Cancel -> presses -= i.press
+                is FocusInteraction.Focus -> focuses += i
+                is FocusInteraction.Unfocus -> focuses -= i.focus
+                else -> return@collect
+            }
+            retarget(scope)
+        }
+    }
+
+    private fun retarget(scope: CoroutineScope) {
+        val t = targets ?: return
+        val hovered = hovers.isNotEmpty()
+        val pressed = presses.isNotEmpty()
+        val radiusTarget = when {
+            pressed -> t.pressRadius
+            hovered -> t.hoverRadius
+            else -> t.restRadius
+        }.value
+        scope.animate(radius, radiusTarget, if (t.bouncy) PureTvMotion.morphFloat() else PureTvMotion.settleFloat())
+        scope.animate(fill, if (hovered) t.hoverColor else t.color, PureTvMotion.effectsFast())
+        scope.animate(stroke, if (hovered) t.hoverBorderColor else t.borderColor, PureTvMotion.effectsFast())
+        scope.animate(rise, if (hovered) -t.lift.value else 0f, PureTvMotion.morphFloat())
+        scope.animate(scale, if (pressed) t.pressScale else 1f, PureTvMotion.press())
+        scope.animate(enabledAlpha, if (t.enabled) 1f else 0.38f, PureTvMotion.effects())
+        scope.animate(focus, if (focuses.isNotEmpty()) 1f else 0f, PureTvMotion.effectsFast())
+    }
+
+    /** Starts an animation only when the target moved; a running one keeps its velocity. */
+    private fun <T, V : AnimationVector> CoroutineScope.animate(
+        value: Animatable<T, V>,
+        target: T,
+        spec: AnimationSpec<T>,
+    ) {
+        if (value.targetValue == target) return
+        launch { value.animateTo(target, spec) }
+    }
 }
 
 // ── Buttons ────────────────────────────────────────────────────────────────────
@@ -572,14 +731,16 @@ fun <T> SegmentedToggle(
 // ── Status pills ───────────────────────────────────────────────────────────────
 
 /**
- * The LIVE badge. Error-container red with a pulsing dot. It is the one place in the
- * app where colour alone carries meaning, so the dot's motion backs it up.
+ * The LIVE badge. Error-container red with a dot. It is the one place in the app where
+ * colour alone carries meaning, so on the few prominent badges ([pulse]: the Home hero,
+ * the channel header) the dot's motion backs it up. Card badges keep a still dot.
  */
 @Composable
 fun LivePill(
     modifier: Modifier = Modifier,
     trailing: String? = null,
     height: Dp = 28.dp,
+    pulse: Boolean = false,
 ) {
     val c = PureTvTheme.colors
     Row(
@@ -591,9 +752,9 @@ fun LivePill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        LiveDot(size = 7.dp, color = c.onLive)
+        LiveDot(size = 7.dp, color = c.onLive, pulse = pulse)
         Text(
-            if (trailing != null) "LIVE · $trailing" else "LIVE",
+            if (trailing != null) tr(Str.LivePill) + " · " + trailing else tr(Str.LivePill),
             style = PureTvType.badge,
             color = c.onLive,
             maxLines = 1,
@@ -677,6 +838,7 @@ fun ExpressiveCard(
                         hoverColor = c.surfaceHigh,
                         lift = 4.dp,
                         pressScale = PureTvMotion.CardPressScale,
+                        bouncy = false,
                     )
                 } else {
                     Modifier.clip(shapes.cardShape).background(fill)
@@ -827,6 +989,8 @@ internal fun PlayerIconButton(icon: ImageVector, label: String, onClick: () -> U
  * @param value normalised 0..1.
  * @param containerColor the panel colour behind the slider, used for the gap
  *   around the thumb. Defaults to the standard controls-bar container.
+ * @param marks stretches of the track drawn as a thin band along its bottom edge (a
+ *   VOD's muted stretches). Display only; they never change what a press does.
  */
 @Composable
 fun ExpressiveSlider(
@@ -837,6 +1001,7 @@ fun ExpressiveSlider(
     enabled: Boolean = true,
     containerColor: Color? = null,
     compact: Boolean = false,
+    marks: List<BarStretch> = emptyList(),
 ) {
     val c = PureTvTheme.colors
     val shape = PureTvTheme.shapes.pillShape
@@ -881,7 +1046,23 @@ fun ExpressiveSlider(
                 .fillMaxWidth()
                 .height(trackHeight)
                 .clip(shape)
-                .background(c.surfaceHighest),
+                .background(c.surfaceHighest)
+                .then(
+                    if (marks.isEmpty()) Modifier
+                    else Modifier.drawWithContent {
+                        drawContent()
+                        // Over the played part too, so a muted stretch already passed still shows.
+                        val band = 4.dp.toPx()
+                        val markColor = c.tertiary.copy(alpha = 0.85f)
+                        marks.forEach { s ->
+                            drawRect(
+                                color = markColor,
+                                topLeft = Offset(size.width * s.start, size.height - band),
+                                size = Size(size.width * (s.end - s.start), band),
+                            )
+                        }
+                    },
+                ),
         ) {
             Box(
                 Modifier
@@ -910,5 +1091,24 @@ fun ExpressiveSlider(
                 .clip(shape)
                 .background(c.primary),
         )
+    }
+}
+
+/**
+ * "Drops" over a live card: the stream has Drops switched on. Only a marker, and the
+ * tooltip is honest about it: Twitch credits Drops from its own player, not from here.
+ */
+@Composable
+fun DropsPill(modifier: Modifier = Modifier, height: Dp = 24.dp) {
+    val c = PureTvTheme.colors
+    Box(
+        modifier
+            .height(height)
+            .clip(CircleShape)
+            .background(c.tertiaryContainer)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(tr(Str.DropsBadge), style = PureTvType.badge, color = c.onTertiaryContainer, maxLines = 1)
     }
 }

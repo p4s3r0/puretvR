@@ -1,6 +1,8 @@
 package com.puretv.twitch.desktop.di
 
+import com.puretv.twitch.desktop.player.VolumeMemory
 import com.puretv.twitch.desktop.player.audioLevellingInUse
+import com.puretv.twitch.desktop.platform.VideoOutputChoice
 import com.puretv.twitch.desktop.platform.AppDirs
 import com.puretv.twitch.desktop.auth.DesktopOAuthManager
 import com.puretv.twitch.desktop.data.DesktopSettingsStore
@@ -19,6 +21,9 @@ import com.puretv.twitch.desktop.player.WindowPlayback
 import androidx.compose.ui.window.TrayState
 import com.puretv.twitch.desktop.data.ViewerHistoryStore
 import com.puretv.twitch.desktop.data.WatchProgressStore
+import com.puretv.twitch.desktop.data.HistoryWriter
+import com.puretv.twitch.desktop.ui.HistoryViewModel
+import com.puretv.twitch.core.history.WatchHistory
 import com.puretv.twitch.core.model.PlaybackBackend
 import com.puretv.twitch.desktop.player.DesktopPlayer
 import com.puretv.twitch.desktop.player.DesktopPlayerProvider
@@ -56,6 +61,8 @@ import com.puretv.twitch.desktop.ui.TileSource
 import com.puretv.twitch.desktop.ui.SearchViewModel
 import com.puretv.twitch.desktop.ui.WindowRegistry
 import com.puretv.twitch.desktop.ui.SettingsViewModel
+import com.puretv.twitch.desktop.ui.emotes.CoilEmoteDownloader
+import com.puretv.twitch.desktop.ui.emotes.EmoteDownloader
 import com.puretv.twitch.desktop.ui.emotes.EmoteFrameCache
 import com.puretv.twitch.desktop.ui.StreamViewModel
 import com.puretv.twitch.desktop.ui.VodListViewModel
@@ -66,6 +73,8 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.OkHttp
 import org.koin.core.parameter.parametersOf
+import org.koin.core.qualifier.named
+import java.util.concurrent.TimeUnit
 import org.koin.dsl.module
 
 /**
@@ -80,6 +89,9 @@ import org.koin.dsl.module
  * pull in). Screens obtain them via `rememberDesktopViewModel { koin.get() }`
  * / `rememberDesktopViewModel(login) { koin.get { parametersOf(login) } }`.
  */
+/** Koin name of the image loader's own [HttpClient] (see desktopModule). */
+val IMAGE_HTTP_CLIENT = named("images")
+
 val desktopModule = module {
     // --- Networking engine (coreModule provides `single { buildKtorClient(get()) }`,
     // which resolves an `HttpClientEngine` - OkHttp here, matching Android/TV). ---
@@ -171,6 +183,12 @@ val desktopModule = module {
     }
     // Per-VOD playback positions ("continue watching") - see WatchProgressStore.
     single { WatchProgressStore() }
+    // What was watched, live and past broadcasts, for History. The viewer's own data, so
+    // it lives with the settings, not in the cache folder. Local only; read on first use.
+    single { WatchHistory(FileTextStore(File(AppDirs.data, "history")), System::currentTimeMillis) }
+    single { com.puretv.twitch.core.chat.BlockedUsers(FileTextStore(File(AppDirs.data, "chat"))) }
+    single { HistoryWriter(get()) }
+    factory { HistoryViewModel(get(), get(), get()) }
     // Locally-persisted viewer-count history for the channel stats panel - see ViewerHistoryStore.
     single { ViewerHistoryStore() }
     // In-app auto-updater (GitHub Releases) - see UpdateManager.
@@ -185,6 +203,25 @@ val desktopModule = module {
             .maxSizeBytes(256L * 1024 * 1024)
             .build()
     }
+    // The image loader's own client (#50). Coil's default one queues anything past 5
+    // requests to one host, and every 7TV emote comes from cdn.7tv.app, so a chat
+    // full of new emotes waited in line behind animated ones of up to 2 MB. A pool of
+    // its own also keeps images from queueing behind API calls, or those behind them.
+    // Connect and between-bytes timeouts only: no fixed total fits a 2 MB emote on a
+    // slow connection.
+    single(IMAGE_HTTP_CLIENT) {
+        HttpClient(
+            OkHttp.create {
+                config {
+                    dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 16; maxRequests = 64 })
+                    connectTimeout(10, TimeUnit.SECONDS)
+                    readTimeout(20, TimeUnit.SECONDS)
+                    callTimeout(0, TimeUnit.SECONDS)
+                }
+            },
+        )
+    }
+    single<EmoteDownloader> { CoilEmoteDownloader }
     single { EmoteFrameCache(get(), get()) }
     // Emote lists survive restarts so chat shows emotes on its first lines.
     single<EmoteCache> {
@@ -202,7 +239,13 @@ val desktopModule = module {
     // player is on, and a change moves the players over (main() passes changes on).
     single {
         val store = get<DesktopSettingsStore>()
-        VlcEngines(levelling = { store.settings.value.audioLevellingInUse() })
+        VlcEngines(
+            levelling = { store.settings.value.audioLevellingInUse() },
+            boostPercent = { store.settings.value.audioBoostPercent },
+            videoOutputArgs = { key ->
+                VideoOutputChoice.parse(store.settings.value.desktopVideoOutput).vlcArgs(rtxInUse = key.rtx.any)
+            },
+        )
     }
     // NVIDIA RTX Video runs on instances of its own, for the main player only (see
     // RtxVlcSupport). Without an RTX card the choice is always "nothing".
@@ -216,7 +259,12 @@ val desktopModule = module {
         val rtx = get<RtxVlcSupport>()
         DesktopPlayerProvider {
             val mpv = store.settings.value.playbackBackend == PlaybackBackend.MPV && NativeLibs.mpvSupported()
-            if (mpv) MpvPlayer(store) else VlcPlayer(engines, rtx = rtx)
+            val player = if (mpv) MpvPlayer(store) else VlcPlayer(engines, rtx = rtx)
+            // The sound the viewer left it at last time, and kept from now on.
+            val saved = store.settings.value
+            VolumeMemory.restore(player, saved.playerVolume, saved.playerMuted)
+            VolumeMemory.follow(player, store)
+            player
         }
     }
     single<DesktopPlayer> { get<DesktopPlayerProvider>().player }
@@ -226,6 +274,7 @@ val desktopModule = module {
     single {
         val settingsStore = get<DesktopSettingsStore>()
         LocalStreamProxy(get(), get(), get(), get(), lowLatency = { settingsStore.settings.value.lowLatencyMode })
+            .also { it.setAdBreakCapture(settingsStore.settings.value.adBreakCapture) }
     }
 
     // --- Auth ------------------------------------------------------------------
@@ -274,13 +323,15 @@ val desktopModule = module {
         StreamViewModel(
             params.get<String>(), get(), get(), get(), get(), get(), get(), playback.player, get(), get(), get(), get(), get(),
             playback.playTicket, playback.isolated, playback.claims,
-            userEmotes = get(), chatCommands = get(), userCardLoader = get(),
+            userEmotes = get(), chatCommands = get(), userCardLoader = get(), emoteDownloader = get(),
+            historyWriter = get(),
         )
     }
     factory { (initial: TileSource) ->
         MultiViewViewModel(
             initial, get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(),
-            claims = get(), admit = get<WindowRegistry>()::admitPlayer, userCardLoader = get(),
+            claims = get(), admit = get<WindowRegistry>()::admitPlayer, userCardLoader = get(), emoteDownloader = get(),
+            historyWriter = get(),
         )
     }
     // The multi-stream session outlives the screen: tiles popped out into their own windows keep playing.
@@ -316,9 +367,10 @@ val desktopModule = module {
     // resolving the broadcaster's own userId/login via GET /users).
     factory { LoginViewModel(get(), get(), get(), get(), get()) }
     factory { (userId: String) -> VodListViewModel(userId, get()) }
+    factory { (userId: String, login: String) -> com.puretv.twitch.desktop.ui.ClipListViewModel(userId, login, get()) }
     factory { params ->
         val playback = params.getOrNull<WindowPlayback>() ?: get<WindowPlayback>()
-        VodPlayerViewModel(params.get<VodLaunch>(), playback.player, get(), get(), get(), playback.playTicket)
+        VodPlayerViewModel(params.get<VodLaunch>(), playback.player, get(), get(), get(), playback.playTicket, historyWriter = get(), clips = get())
     }
     factory { params ->
         val playback = params.getOrNull<WindowPlayback>() ?: get<WindowPlayback>()

@@ -9,6 +9,7 @@ import com.puretv.twitch.core.chat.ChatRoomModes
 import com.puretv.twitch.core.chat.ChatSendOutcome
 import com.puretv.twitch.core.chat.ChatTimeline
 import com.puretv.twitch.core.chat.ChatTimelineState
+import com.puretv.twitch.core.chat.roomModeRejections
 import com.puretv.twitch.core.chat.ChatUserCard
 import com.puretv.twitch.core.chat.ChatUserCardLoader
 import com.puretv.twitch.core.chat.TwitchChatClient
@@ -35,12 +36,16 @@ import com.puretv.twitch.core.model.ChatMessage
 import com.puretv.twitch.core.model.EmoteProvider
 import com.puretv.twitch.core.repository.ChannelRepository
 import com.puretv.twitch.desktop.data.DesktopSettingsStore
+import com.puretv.twitch.desktop.ui.emotes.ChatEmotePrefetcher
+import com.puretv.twitch.desktop.ui.emotes.EmoteDownloader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -50,6 +55,8 @@ data class MultiChatState(
     val channel: String? = null,
     val messages: List<ChatMessage> = emptyList(),
     val modes: ChatRoomModes = ChatRoomModes(),
+    /** Messages refused because of a room mode; brings the chips back (see RoomModeChips). */
+    val roomModeRefusals: Int = 0,
     val emotes: List<PickableEmote> = emptyList(),
     val badges: BadgeIndex = BadgeIndex.EMPTY,
     val canChat: Boolean = false,
@@ -81,9 +88,23 @@ class MultiChatSession(
     private val chatCommands: ChatCommandHandler = ChatCommandHandler(apiClient),
     // Fills in the user card (profile, follow date); null leaves it at what chat knows.
     private val userCardLoader: ChatUserCardLoader? = null,
+    // Prefetches chat emotes into the image disk cache; null (tests) skips it.
+    emoteDownloader: EmoteDownloader? = null,
 ) {
     private val _state = MutableStateFlow(MultiChatState())
     val state: StateFlow<MultiChatState> = _state.asStateFlow()
+
+    init {
+        // Emotes of new lines download on the screen's scope, so a row scrolling away
+        // cannot cancel them part way (#50); see StreamViewModel.
+        emoteDownloader?.let { downloader ->
+            val prefetcher = ChatEmotePrefetcher(scope, downloader)
+            scope.launch {
+                state.map { it.messages }.distinctUntilChanged { a, b -> a === b }
+                    .collect { prefetcher.offer(it, settingsStore.settings.value.animateEmotes) }
+            }
+        }
+    }
 
     private var job: Job? = null
     @Volatile private var room: Room? = null
@@ -132,6 +153,9 @@ class MultiChatSession(
         _state.update { it.copy(userCard = null) }
     }
 
+    /** The network came back: a connection waiting out its backoff dials now (see [TwitchChatClient.redialNow]). */
+    fun redialNow() = chatClient.redialNow()
+
     /** Leaves the room and closes the socket. */
     @Synchronized
     fun close() {
@@ -149,7 +173,10 @@ class MultiChatSession(
         private var selfColor: String? = null
         private var selfBadges: List<Badge> = emptyList()
         private var echoCounter = 0
-        private val timeline = ChatTimeline(login, selfLogin = { selfLogin }, clock = System::currentTimeMillis)
+        private val timeline = ChatTimeline(
+            login, selfLogin = { selfLogin }, clock = System::currentTimeMillis,
+            isBlocked = chatCommands.blocked::contains,
+        )
 
         // Immutable once published, replaced whole (see StreamViewModel).
         @Volatile private var emoteIndex: Map<String, ResolvedEmote> = emptyMap()
@@ -201,6 +228,8 @@ class MultiChatSession(
                 launch { loadEmotes() }
                 // Each redial reads the sign-in again, so a refreshed token is picked up.
                 val loadHistory = settingsStore.settings.value.chatHistory
+                chatCommands.blocked.ensureLoaded()
+                launch { runCatching { chatCommands.syncBlockedFromTwitch(System.currentTimeMillis()) } }
                 chatClient.connect(login, saved?.accessToken, saved?.login, loadHistory) {
                     settingsStore.loadTokens()?.let { it.accessToken to it.login } ?: (null to null)
                 }
@@ -222,10 +251,11 @@ class MultiChatSession(
                         },
                         decorate = { it.copy(parsedParts = applyThirdPartyEmotes(it.parsedParts, emoteIndex)) },
                     )
-                    if (changes.isNotEmpty()) {
+                    val refusals = roomModeRejections(mine)
+                    if (changes.isNotEmpty() || refusals > 0) {
                         update {
                             val after = ChatTimelineState(it.messages, emptyList(), it.modes).applying(changes)
-                            it.copy(messages = after.messages, modes = after.modes)
+                            it.copy(messages = after.messages, modes = after.modes, roomModeRefusals = it.roomModeRefusals + refusals)
                         }
                     }
                 }
@@ -298,11 +328,21 @@ class MultiChatSession(
             )
             when (val outcome = chatCommands.handle(text, room)) {
                 is ChatSendOutcome.SendMessage -> sendAndEcho(outcome.wireText, outcome.echoText)
-                is ChatSendOutcome.Notice -> showNotice(outcome.text)
+                is ChatSendOutcome.Notice -> {
+                    outcome.hideLogin?.let { hideRowsOf(it) }
+                    showNotice(outcome.text)
+                }
                 // `/user name`: their card, dressed from their latest line here if they have one.
                 is ChatSendOutcome.ShowUser -> openUserCard(ChatUserCard.forLogin(outcome.login, _state.value.messages))
                 ChatSendOutcome.Done -> {}
             }
+        }
+
+        /** Takes a just-blocked chatter's lines out of this room (new ones are already filtered out). */
+        private fun hideRowsOf(blockedLogin: String) = update {
+            val after = ChatTimelineState(it.messages, emptyList(), it.modes)
+                .applying(listOf(com.puretv.twitch.core.chat.ChatChange.RemoveUser(blockedLogin)))
+            it.copy(messages = after.messages)
         }
 
         private fun showNotice(text: String) {

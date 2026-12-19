@@ -1,6 +1,7 @@
 package com.puretv.twitch.tv
 
 import android.content.Intent
+import java.util.concurrent.atomic.AtomicReference
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import androidx.navigation.compose.rememberNavController
+import com.puretv.twitch.core.link.TwitchLinkParser
 import com.puretv.twitch.core.stream.PlayableStreamCache
 import com.puretv.twitch.tv.data.AppSettingsStore
 import com.puretv.twitch.tv.notify.TvGoLiveMonitor
@@ -33,6 +35,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -74,6 +77,9 @@ class TvMainActivity : ComponentActivity() {
     private val themeVariant = mutableStateOf(ThemeVariant.VIOLET_DUSK)
     private val animateEmotes = mutableStateOf(true)
 
+    /** A route a twitch.tv or puretv:// link asked for, waiting for the nav host to open it. */
+    private val pendingOpen = MutableStateFlow<String?>(null)
+
     // A settings read is never worth losing the Activity for, so failures land
     // in the log and the default palette stays.
     private val uiScope = CoroutineScope(
@@ -84,10 +90,19 @@ class TvMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleAuthRedirect(intent)
+        if (savedInstanceState == null) takeLink(intent)
+        restoreLastTheme()
         observeTheme()
 
-        val playableStreamCache = getKoin().get<PlayableStreamCache>()
-        val streamPrewarm: (String) -> Unit = { login -> playableStreamCache.prewarm(login) }
+        // Resolving the cache builds the whole networking stack, which has no place on
+        // the main thread before the first frame. It is built on IO meanwhile, and a
+        // focus that beats it there resolves it then.
+        val streamCache = AtomicReference<PlayableStreamCache?>(null)
+        uiScope.launch(Dispatchers.IO) { runCatching { streamCache.compareAndSet(null, getKoin().get()) } }
+        val streamPrewarm: (String) -> Unit = { login ->
+            val cache = streamCache.get() ?: getKoin().get<PlayableStreamCache>().also { streamCache.set(it) }
+            cache.prewarm(login)
+        }
         val goLive = getKoin().get<TvGoLiveMonitor>()
         setContent {
             val navController = rememberNavController()
@@ -105,7 +120,7 @@ class TvMainActivity : ComponentActivity() {
                 ) {
                     Box(Modifier.fillMaxSize()) {
                         // One minute tick shared by every live card's uptime badge.
-                        ProvideTvMinuteClock { PureTvTvNavHost(navController = navController) }
+                        ProvideTvMinuteClock { PureTvTvNavHost(navController = navController, pendingOpen = pendingOpen) }
                         // Drawn above every screen and never focusable (see TvGoLiveBanner),
                         // so it shows over Home, Following or a playing stream without
                         // touching where the D-pad is.
@@ -155,6 +170,22 @@ class TvMainActivity : ComponentActivity() {
     }
 
     /** Collected at the root so changing the palette re-tones the whole tree at once. */
+    /**
+     * The palette the app last ran with, from a small plain preferences file. The real
+     * setting lives in the encrypted store, which is built off the main thread and
+     * arrives a moment after the first frame, so a viewer on another palette saw the
+     * default one flash first. Reading this file costs about a millisecond.
+     */
+    private fun restoreLastTheme() {
+        getSharedPreferences(THEME_CACHE, MODE_PRIVATE).getString(THEME_KEY, null)
+            ?.let { themeVariant.value = ThemeVariant.fromKey(it) }
+    }
+
+    private fun rememberTheme(theme: String) {
+        val saved = getSharedPreferences(THEME_CACHE, MODE_PRIVATE)
+        if (saved.getString(THEME_KEY, null) != theme) saved.edit().putString(THEME_KEY, theme).apply()
+    }
+
     private fun observeTheme() {
         uiScope.launch {
             val store = withContext(Dispatchers.IO) { getKoin().get<AppSettingsStore>() }
@@ -162,7 +193,10 @@ class TvMainActivity : ComponentActivity() {
                 .map { ThemeVariant.fromKey(it.theme) }
                 .distinctUntilChanged()
                 .catch { e -> Log.w(TAG, "Theme setting unreadable, keeping the default", e) }
-                .collect { themeVariant.value = it }
+                .collect {
+                    themeVariant.value = it
+                    rememberTheme(it.key)
+                }
         }
         uiScope.launch {
             val store = withContext(Dispatchers.IO) { getKoin().get<AppSettingsStore>() }
@@ -178,6 +212,7 @@ class TvMainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleAuthRedirect(intent)
+        takeLink(intent)
     }
 
     /** Section 3.2: extracts `code`/`state` from the `puretv-twitch://auth` deep link. */
@@ -192,8 +227,24 @@ class TvMainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * A twitch.tv or puretv:// link (see the intent filters in the manifest), read
+     * once: the data is cleared so a later re-read of this intent opens nothing.
+     * Only links the shared parser understands get through.
+     */
+    private fun takeLink(intent: Intent?) {
+        intent ?: return
+        if (intent.action != Intent.ACTION_VIEW) return
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val link = intent.dataString?.takeIf { TwitchLinkParser.parse(it) != null } ?: return
+        intent.data = null
+        pendingOpen.value = Routes.link(link)
+    }
+
     private companion object {
         const val TAG = "TvMainActivity"
+        const val THEME_CACHE = "last_theme"
+        const val THEME_KEY = "theme"
     }
 }
 

@@ -1,6 +1,7 @@
 package com.puretv.twitch.android
 
 import android.app.Application
+import android.content.res.Configuration
 import android.os.Build
 import android.util.Log
 import androidx.annotation.OptIn
@@ -8,8 +9,10 @@ import androidx.media3.common.util.UnstableApi
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
+import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.transitionFactory
 import com.puretv.twitch.android.data.AppSettingsStore
 import com.puretv.twitch.android.data.TokenRefresher
@@ -18,12 +21,17 @@ import com.puretv.twitch.android.notify.GoLiveMonitor
 import com.puretv.twitch.android.notify.GoLiveNotifications
 import com.puretv.twitch.android.notify.GoLiveScheduler
 import com.puretv.twitch.android.player.BackgroundPlayback
+import com.puretv.twitch.android.player.PowerSaveMode
 import com.puretv.twitch.android.player.TwitchPlayer
+import com.puretv.twitch.android.ui.UiLanguage
+import com.puretv.twitch.android.ui.components.AwaitEmotePrefetch
 import com.puretv.twitch.android.ui.theme.crossfadeFactory
 import com.puretv.twitch.core.adblock.AdBlockEngine
 import com.puretv.twitch.core.di.coreModule
 import com.puretv.twitch.core.notify.LiveFollowsMonitor
 import com.puretv.twitch.core.perf.TimingLog
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,9 +41,12 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okio.Path.Companion.toOkioPath
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
 import org.koin.core.context.startKoin
+import org.koin.core.logger.Level
 
 /**
  * SECTION 11: wires `coreModule` (shared) + `androidModule` (phone/tablet
@@ -72,6 +83,24 @@ class PureTvApp : Application(), SingletonImageLoader.Factory {
                 } else {
                     add(GifDecoder.Factory())
                 }
+                // Coil's own client allows 5 requests per host. Thumbnails, avatars and
+                // Twitch emotes all come from one CDN host, and 7TV's animated emotes
+                // (up to a couple of MB each) from another, so they queued in waves
+                // and busy chats showed blank emotes. No overall timeout: a large
+                // emote on a slow link still finishes rather than failing.
+                add(KtorNetworkFetcherFactory(httpClient = { imageHttpClient() }))
+                // A chat row asking for an emote the prefetcher is already downloading
+                // waits for that download instead of starting a second one.
+                add(AwaitEmotePrefetch())
+            }
+            // Sized on purpose: the default is 2% of free space, which on a nearly
+            // full phone is too little to hold a busy channel's emotes. Same folder
+            // as Coil's default, so the existing cache carries over.
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(applicationContext.cacheDir.resolve("image_cache").toOkioPath())
+                    .maxSizeBytes(IMAGE_DISK_CACHE_BYTES)
+                    .build()
             }
             .build()
 
@@ -81,8 +110,11 @@ class PureTvApp : Application(), SingletonImageLoader.Factory {
         // Local-only timing marks (time to first frame and so on) go to logcat;
         // read them with `adb logcat -s PureTvTiming`. Nothing is sent anywhere.
         TimingLog.sink = { line -> Log.i("PureTvTiming", line) }
+        // Before anything builds text: notifications from a background start use it too.
+        UiLanguage.install(this)
         val koinApp = startKoin {
-            androidLogger()
+            // Koin's own logging costs startup time and has nothing to say to a release build.
+            androidLogger(if (BuildConfig.DEBUG) Level.INFO else Level.NONE)
             androidContext(this@PureTvApp)
             modules(coreModule, androidModule)
         }
@@ -179,17 +211,52 @@ class PureTvApp : Application(), SingletonImageLoader.Factory {
         appScope.launch {
             val player = koinApp.koin.get<TwitchPlayer>()
             koinApp.koin.get<AppSettingsStore>().flow
-                .map { it.audioNormalizer to it.audioLevelling }
+                .map { Triple(it.audioNormalizer, it.audioLevelling, it.audioBoostPercent) }
                 .distinctUntilChanged()
-                .collect { (on, level) ->
+                .collect { (on, level, boost) ->
                     player.setAudioLevelling(level)
                     player.setAudioNormalizer(on)
+                    player.setVolumeBoost(boost)
                 }
         }
+
+        // The Language setting applies as soon as it changes, on every open screen.
+        appScope.launch {
+            koinApp.koin.get<AppSettingsStore>().flow
+                .map { it.language }
+                .distinctUntilChanged()
+                .collect { value -> withContext(Dispatchers.Main) { UiLanguage.apply(this@PureTvApp, value) } }
+        }
+
+        // Battery saver caps Auto quality at 720p, live. The player is main-thread only.
+        appScope.launch {
+            val player = koinApp.koin.get<TwitchPlayer>()
+            val mode = koinApp.koin.get<PowerSaveMode>()
+            withContext(Dispatchers.Main) { mode.on.collect { player.setPowerSave(it) } }
+        }
+    }
+
+    // "System default" follows a device language change without a restart.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        UiLanguage.refresh()
     }
 
     private companion object {
         const val TAG = "PureTvApp"
+        const val IMAGE_DISK_CACHE_BYTES = 256L * 1024 * 1024
         const val SESSION_CHECK_INTERVAL_MS = 5 * 60 * 1_000L
+    }
+}
+
+/** Coil's HTTP client: its own (no API-client plugins), with OkHttp's per-host cap raised. */
+private fun imageHttpClient(): HttpClient = HttpClient(OkHttp) {
+    engine {
+        config {
+            dispatcher(okhttp3.Dispatcher().apply {
+                maxRequestsPerHost = 16
+                maxRequests = 64
+            })
+        }
     }
 }

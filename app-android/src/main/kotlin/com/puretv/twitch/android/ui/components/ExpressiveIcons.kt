@@ -32,10 +32,12 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Hd
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
@@ -79,6 +81,7 @@ object ExpressiveIcons {
     val Search: ImageVector = Icons.Filled.Search
     val SearchOutlined: ImageVector = Icons.Outlined.Search
     val Settings: ImageVector = Icons.Filled.Settings
+    val History: ImageVector = Icons.Filled.History
     val SettingsOutlined: ImageVector = Icons.Outlined.Settings
     val Account: ImageVector = Icons.Filled.AccountCircle
     val AccountOutlined: ImageVector = Icons.Outlined.AccountCircle
@@ -117,6 +120,7 @@ object ExpressiveIcons {
     val FullscreenExit: ImageVector = Icons.Filled.FullscreenExit
     val Chat: ImageVector = Icons.AutoMirrored.Filled.Chat
     val Emote: ImageVector = Icons.Filled.Mood
+    val Palette: ImageVector = Icons.Filled.Palette
     val Send: ImageVector = Icons.AutoMirrored.Filled.Send
     val AddImage: ImageVector = Icons.Filled.AddPhotoAlternate
     val Back10: ImageVector = Icons.Filled.Replay10

@@ -1,25 +1,28 @@
 package com.puretv.twitch.desktop.ui.components
 
-import com.puretv.twitch.core.audio.AudioLevelling
-import androidx.compose.foundation.layout.Row
-import androidx.compose.ui.Alignment
 import androidx.compose.foundation.background
-import com.puretv.twitch.desktop.player.NativeLibs
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.puretv.twitch.core.audio.AudioLevelling
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.core.model.PlaybackBackend
 import com.puretv.twitch.core.model.StreamQuality
 import com.puretv.twitch.core.model.UpscalingMode
 import com.puretv.twitch.core.playback.SleepTimer
 import com.puretv.twitch.core.playback.SleepTimerText
+import com.puretv.twitch.core.vod.VodSpeed
+import com.puretv.twitch.desktop.player.NativeLibs
 import com.puretv.twitch.desktop.player.RtxVideoStatus
 import com.puretv.twitch.desktop.ui.theme.PureTvTheme
 
@@ -59,6 +62,9 @@ fun PlayerSettingsMenu(
     onAudioNormalizerChange: (Boolean) -> Unit = {},
     audioLevelling: AudioLevelling = AudioLevelling.DEFAULT,
     onAudioLevellingSelected: (AudioLevelling) -> Unit = {},
+    // Past broadcasts only: the playback speed; null hides the section (live stays at 1x).
+    speed: Float? = null,
+    onSpeedSelected: (Float) -> Unit = {},
 ) {
     val c = PureTvTheme.colors
     Column(
@@ -68,8 +74,12 @@ fun PlayerSettingsMenu(
             .padding(horizontal = 24.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        PlayerMenuSection("Resolution") {
+        PlayerMenuSection(tr(Str.MenuResolution)) {
             SegmentedControl(StreamQuality.entries.toList(), currentQuality, { it.label }, onQualitySelected)
+        }
+        if (speed != null) PlayerMenuSection(tr(Str.MenuSpeed)) {
+            SegmentedControl(VodSpeed.OPTIONS, VodSpeed.coerce(speed), { VodSpeed.label(it) }, onSpeedSelected)
+            Text(tr(Str.MenuSpeedHint), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
         }
         if (rtx != null) PlayerMenuSection("NVIDIA RTX Video") {
             RtxVideoMenuSection(
@@ -80,7 +90,7 @@ fun PlayerSettingsMenu(
                 onHdrChange = rtx.onHdrChange,
             )
         }
-        if (audioNormalizer != null) PlayerMenuSection("Audio") {
+        if (audioNormalizer != null) PlayerMenuSection(tr(Str.MenuAudio)) {
             AudioNormalizerRow(audioNormalizer, onAudioNormalizerChange)
             if (audioNormalizer) {
                 SegmentedControl(AudioLevelling.entries.toList(), audioLevelling, { it.label }, onAudioLevellingSelected)
@@ -88,42 +98,47 @@ fun PlayerSettingsMenu(
             }
         }
         // Without mpv (macOS) there is no engine choice and no GPU upscaling to offer.
-        if (NativeLibs.mpvSupported()) PlayerMenuSection("Scaling") {
+        if (NativeLibs.mpvSupported()) PlayerMenuSection(tr(Str.MenuScaling)) {
             if (scalingEnabled) {
                 SegmentedControl(UpscalingMode.entries.toList(), upscalingMode, { it.label }, onUpscalingSelected)
                 Text(
-                    "Sharp = general; Anime = animation. Hold X to compare against Off, F3 for live stats.",
+                    tr(
+                        Str.MenuScalingHint,
+                        "sharp" to UpscalingMode.STANDARD.label,
+                        "anime" to UpscalingMode.ANIME.label,
+                        "off" to UpscalingMode.OFF.label,
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = c.onSurfaceVariant,
                 )
             } else {
                 Text(
-                    "Switch engine to mpv for GPU upscaling.",
+                    tr(Str.MenuScalingNeedsMpv),
                     style = MaterialTheme.typography.bodyMedium,
                     color = c.onSurfaceVariant,
                 )
             }
         }
-        if (NativeLibs.mpvSupported()) PlayerMenuSection("Engine") {
+        if (NativeLibs.mpvSupported()) PlayerMenuSection(tr(Str.MenuEngine)) {
             SegmentedControl(PlaybackBackend.entries.toList(), backend, { it.label }, onBackendSelected)
             if (engineNeedsRestart && onRestart != null) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Text(
-                        "Switching to ${backend.label} takes a quick restart.",
+                        tr(Str.MenuEngineRestart, "engine" to backend.label),
                         style = MaterialTheme.typography.bodySmall,
                         color = c.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
-                    ExpressiveButton("Restart now", onClick = onRestart, size = ExpressiveButtonSize.Small)
+                    ExpressiveButton(tr(Str.RestartNow), onClick = onRestart, size = ExpressiveButtonSize.Small)
                 }
             } else {
-                Text("Applies after restart.", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+                Text(tr(Str.MenuAppliesAfterRestart), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
             }
         }
         if (sleepMinutes != null) {
-            PlayerMenuSection("Sleep timer") {
+            PlayerMenuSection(tr(Str.MenuSleepTimer)) {
                 SegmentedControl(SleepTimer.PRESETS_MINUTES, sleepMinutes, { SleepTimerText.preset(it) }, onSleepSelected)
-                Text("Stops playback when the time is up. Press Z to cycle.", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+                Text(tr(Str.MenuSleepTimerHintDesk), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
             }
         }
     }
@@ -153,9 +168,9 @@ private fun AudioNormalizerRow(checked: Boolean, onChange: (Boolean) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Even out loud and quiet audio", style = MaterialTheme.typography.titleSmall, color = c.onSurface)
+            Text(tr(Str.SetEvenAudio), style = MaterialTheme.typography.titleSmall, color = c.onSurface)
             Text(
-                "Turns down sudden loud moments and lifts quiet voices. Press A to switch it while watching.",
+                tr(Str.MenuEvenAudioHintDesk),
                 style = MaterialTheme.typography.bodySmall,
                 color = c.onSurfaceVariant,
                 modifier = Modifier.widthIn(max = 640.dp),

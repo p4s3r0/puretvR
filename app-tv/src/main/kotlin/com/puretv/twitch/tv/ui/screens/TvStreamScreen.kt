@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,39 +17,40 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.puretv.twitch.core.adblock.AdBlockStatus
 import com.puretv.twitch.core.audio.AudioLevelling
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.core.model.StreamQuality
 import com.puretv.twitch.core.playback.RemoteAction
 import com.puretv.twitch.core.playback.RemoteKey
@@ -59,6 +61,7 @@ import com.puretv.twitch.tv.player.TvPlayer
 import com.puretv.twitch.tv.ui.StreamUiState
 import com.puretv.twitch.tv.ui.StreamViewModel
 import com.puretv.twitch.tv.ui.components.TvChatOverlay
+import com.puretv.twitch.tv.ui.components.TvAdBlockPill
 import com.puretv.twitch.tv.ui.components.TvControlsOverlay
 import com.puretv.twitch.tv.ui.components.TvFlipBanner
 import com.puretv.twitch.tv.ui.components.TvSleepBanner
@@ -104,7 +107,7 @@ fun TvStreamScreen(
     onSleepExpired: () -> Unit = onBack,
     viewModel: StreamViewModel = koinViewModel(parameters = { parametersOf(channelLogin) }),
 ) {
-    val state by viewModel.state.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
     val bellLogin = state.channelLogin.ifBlank { channelLogin }
     val bell = rememberTvAlertBell(bellLogin, state.channel?.displayName ?: bellLogin)
     val context = LocalContext.current
@@ -143,6 +146,9 @@ fun TvStreamScreen(
         }
     }
 
+    // Chat rows are only sent to an open rail.
+    LaunchedEffect(chatVisible) { viewModel.setChatVisible(chatVisible) }
+
     // The go-live banner skips the channel being watched, which changes with a flip.
     LaunchedEffect(state.channelLogin) {
         goLive.watchingLogin = state.channelLogin.ifBlank { null }
@@ -180,9 +186,12 @@ fun TvStreamScreen(
         val gaveUp: (androidx.media3.common.PlaybackException) -> Unit = { viewModel.onPlaybackGaveUp() }
         tvPlayer.onFirstFrame = listener
         tvPlayer.onGaveUp = gaveUp
+        val networkBack: (Boolean) -> Unit = { newSession -> viewModel.onNetworkBack(newSession) }
+        tvPlayer.onNetworkBack = networkBack
         onDispose {
             if (tvPlayer.onFirstFrame === listener) tvPlayer.onFirstFrame = null
             if (tvPlayer.onGaveUp === gaveUp) tvPlayer.onGaveUp = null
+            if (tvPlayer.onNetworkBack === networkBack) tvPlayer.onNetworkBack = null
         }
     }
 
@@ -206,9 +215,10 @@ fun TvStreamScreen(
 
     // Home (or any other app) only stops the Activity; it doesn't leave this
     // screen, so the onDispose stop below never ran and the stream kept decoding
-    // and downloading behind the launcher. Stop it with the Activity, and on the
-    // way back ask Twitch for a fresh session (the old signed URL may have expired)
-    // so it starts again at the live edge.
+    // and downloading behind the launcher. Stop it with the Activity, along with
+    // chat, the 7TV feed and the watch-time count, and on the way back ask Twitch
+    // for a fresh session (the old signed URL may have expired) so it starts again
+    // at the live edge.
     val lifecycleOwner = LocalLifecycleOwner.current
     // stop() drops the player's audio-only mode (a new stream must not open as
     // audio only), and the quality effect won't run again for an unchanged
@@ -221,11 +231,12 @@ fun TvStreamScreen(
                 Lifecycle.Event.ON_STOP -> {
                     stoppedInBackground = true
                     tvPlayer.stop()
+                    viewModel.onAppStopped()
                 }
                 Lifecycle.Event.ON_START -> if (stoppedInBackground) {
                     stoppedInBackground = false
                     pickedQuality?.let { runCatching { tvPlayer.setQuality(it) } }
-                    viewModel.retry()
+                    viewModel.onAppStarted()
                 }
                 else -> Unit
             }
@@ -238,8 +249,20 @@ fun TvStreamScreen(
         val player = tvPlayer.exoPlayer
         val window = context.findActivity()?.window
         val playbackListener = object : Player.Listener {
+            // The button offers Pause while playing or buffering towards it (not by
+            // isPlaying, which is false while buffering: the button showed Play then).
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(
+                        Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                        Player.EVENT_PLAYBACK_STATE_CHANGED,
+                        Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED,
+                    )
+                ) {
+                    isPlaying = tvPlayer.showsPause(player)
+                }
+            }
+
             override fun onIsPlayingChanged(nowPlaying: Boolean) {
-                isPlaying = nowPlaying
                 if (nowPlaying) {
                     window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {
@@ -250,6 +273,7 @@ fun TvStreamScreen(
 
         player.addListener(playbackListener)
         playbackListener.onIsPlayingChanged(player.isPlaying)
+        isPlaying = tvPlayer.showsPause(player)
 
         // TvPlayer is an app-wide Koin singleton with playWhenReady=true, so
         // leaving this screen must STOP it, otherwise audio keeps playing after
@@ -312,7 +336,7 @@ fun TvStreamScreen(
                     RemoteAction.ToggleChat -> { chatVisible = !chatVisible; true }
                     RemoteAction.TogglePlayPause -> {
                         tvPlayer.togglePlayPause()
-                        isPlaying = tvPlayer.exoPlayer.isPlaying
+                        isPlaying = tvPlayer.showsPause()
                         true
                     }
                     // With no playable URL there is nothing to pause, so OK becomes the
@@ -340,6 +364,7 @@ fun TvStreamScreen(
                     title = state.streamInfo?.title ?: state.channel?.displayName ?: state.channelLogin.ifBlank { channelLogin },
                     viewerCount = state.streamInfo?.viewerCount?.toLong() ?: 0L,
                     adBlockStatus = state.adBlockStatus,
+                    adBreakEndsAtMs = state.adBreakEndsAtMs,
                     tvPlayer = tvPlayer,
                     controlsVisible = controlsVisible,
                     isPlaying = isPlaying,
@@ -351,7 +376,7 @@ fun TvStreamScreen(
                             viewModel.retry()
                         } else {
                             tvPlayer.togglePlayPause()
-                            isPlaying = tvPlayer.exoPlayer.isPlaying
+                            isPlaying = tvPlayer.showsPause()
                         }
                     },
                     onSelectQuality = viewModel::setQuality,
@@ -367,11 +392,11 @@ fun TvStreamScreen(
                     playPauseFocusRequester = playPauseFocusRequester,
                 )
                 if (!state.chatBesideVideo) {
-                    StreamChat(state = state, visible = chatVisible, beside = false, modifier = Modifier.fillMaxSize())
+                    StreamChat(viewModel, state = state, visible = chatVisible, beside = false, modifier = Modifier.fillMaxSize())
                 }
             }
             if (state.chatBesideVideo) {
-                StreamChat(state = state, visible = chatVisible, beside = true, modifier = Modifier.fillMaxHeight())
+                StreamChat(viewModel, state = state, visible = chatVisible, beside = true, modifier = Modifier.fillMaxHeight())
             }
         }
 
@@ -407,15 +432,20 @@ private fun Key.toRemoteKey(): RemoteKey = when (this) {
     else -> RemoteKey.Other
 }
 
-/** The stream's chat, in either position, wired to the screen state. */
+/**
+ * The stream's chat, in either position. It collects the chat rows itself, so a
+ * batch (about ten a second in a busy channel) recomposes the rail and not the
+ * screen around the video.
+ */
 @Composable
-private fun StreamChat(state: StreamUiState, visible: Boolean, beside: Boolean, modifier: Modifier) {
+private fun StreamChat(viewModel: StreamViewModel, state: StreamUiState, visible: Boolean, beside: Boolean, modifier: Modifier) {
+    val chat by viewModel.chat.collectAsStateWithLifecycle()
     TvChatOverlay(
         visible = visible,
-        messages = state.chatMessages,
+        messages = chat.messages,
         modifier = modifier,
         textScale = state.chatTextScale,
-        roomModes = state.roomModes,
+        roomModes = chat.modes,
         badges = state.badges,
         showBadges = state.showBadges,
         emotes = state.emotes,
@@ -439,6 +469,7 @@ private fun StreamVideoArea(
     title: String,
     viewerCount: Long,
     adBlockStatus: AdBlockStatus,
+    adBreakEndsAtMs: Long?,
     tvPlayer: TvPlayer,
     controlsVisible: Boolean,
     isPlaying: Boolean,
@@ -492,12 +523,18 @@ private fun StreamVideoArea(
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "Press OK to try again, or BACK to choose another channel.",
+                    text = tr(Str.TvPressOkRetryOrChannel),
                     style = MaterialTheme.typography.bodyMedium,
                     color = PureTvTvTheme.colors.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
             }
+        }
+
+        // The standing ad-block state when the controls are hidden; during a break that
+        // holds the picture it stays up with a countdown, so the black has an explanation.
+        if (!controlsVisible) {
+            TvAdBlockPill(adBlockStatus, Modifier.align(Alignment.TopEnd).padding(32.dp), breakEndsAtMs = adBreakEndsAtMs)
         }
 
         TvControlsOverlay(
@@ -527,7 +564,7 @@ private fun StreamVideoArea(
 
 /** The player's audio levelling button label: the strength in use, or Off. */
 private fun audioLevellingLabel(on: Boolean, level: AudioLevelling): String =
-    "Audio levelling: ${if (on) level.label else "Off"}"
+    tr(Str.AudioLevellingLabel, "level" to if (on) level.label else tr(Str.Off))
 
 /** Section 7.4 — FAST_FORWARD/REWIND remap to quality up/down on live (unseekable) streams. */
 private fun stepQuality(current: StreamQuality, up: Boolean): StreamQuality {

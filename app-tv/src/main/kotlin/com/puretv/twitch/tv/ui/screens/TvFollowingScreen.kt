@@ -1,5 +1,7 @@
 package com.puretv.twitch.tv.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -21,8 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -31,19 +31,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,11 +55,14 @@ import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.puretv.twitch.core.follows.FOLLOWING_REFRESH_INTERVAL_MS
 import com.puretv.twitch.core.follows.FollowRow
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.tv.ui.TvFollowingViewModel
 import com.puretv.twitch.tv.ui.components.ExpressiveIcons
 import com.puretv.twitch.tv.ui.components.TvButtonSize
 import com.puretv.twitch.tv.ui.components.TvButtonStyle
 import com.puretv.twitch.tv.ui.components.TvExpressiveButton
+import com.puretv.twitch.tv.ui.components.TvDropsPill
 import com.puretv.twitch.tv.ui.components.TvLivePill
 import com.puretv.twitch.tv.ui.components.TvLiveUptimeText
 import com.puretv.twitch.tv.ui.components.TvNavDestination
@@ -97,6 +100,7 @@ fun TvFollowingScreen(
     onOpenBrowse: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenHistory: () -> Unit,
     onOpenLogin: () -> Unit,
     viewModel: TvFollowingViewModel = koinViewModel(),
 ) {
@@ -153,6 +157,7 @@ fun TvFollowingScreen(
                     TvNavDestination.FOLLOWING -> Unit
                     TvNavDestination.BROWSE -> onOpenBrowse()
                     TvNavDestination.SEARCH -> onOpenSearch()
+                    TvNavDestination.HISTORY -> onOpenHistory()
                     TvNavDestination.SETTINGS -> onOpenSettings()
                     TvNavDestination.ACCOUNT -> if (state.isLoggedIn) onOpenSettings() else onOpenLogin()
                 }
@@ -185,10 +190,10 @@ fun TvFollowingScreen(
                 .padding(start = 32.dp, top = 32.dp, end = 32.dp, bottom = 40.dp),
             verticalArrangement = Arrangement.spacedBy(32.dp),
         ) {
-            TvPageTitle("Following")
+            TvPageTitle(tr(Str.NavFollowing))
             if (state.isLoggedIn && !noData) {
                 Text(
-                    "Press Menu on a channel to turn its go-live banner on or off.",
+                    tr(Str.PressMenuForBanner),
                     style = MaterialTheme.typography.bodyMedium,
                     color = c.onSurfaceVariant,
                 )
@@ -208,7 +213,7 @@ fun TvFollowingScreen(
                     // isLoading is only ever true while there's no data yet (see
                     // TvFollowingViewModel.loadOnce), so this never flashes on a refresh.
                     state.isLoading && noData ->
-                        Text("Loading…", style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
+                        Text(tr(Str.LoadingShort), style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
 
                     state.errored && noData -> ErrorBlock(
                         reason = state.errorReason,
@@ -218,10 +223,10 @@ fun TvFollowingScreen(
 
                     noData -> TvPanel {
                         Column {
-                            Text("No follows yet", style = MaterialTheme.typography.titleLarge, color = c.onSurface)
+                            Text(tr(Str.NoFollowsYet), style = MaterialTheme.typography.titleLarge, color = c.onSurface)
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                "Channels you follow, on Twitch or in PureTV, show up here, live ones first.",
+                                tr(Str.NoFollowsYetHintPhone),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = c.onSurfaceVariant,
                             )
@@ -278,16 +283,16 @@ private fun SignedOutBlock(onSignIn: () -> Unit, focusRequester: FocusRequester)
     val c = PureTvTvTheme.colors
     TvPanel {
         Column {
-            Text("Sign in to see who's live", style = MaterialTheme.typography.titleLarge, color = c.onSurface)
+            Text(tr(Str.SignInToSeeLive), style = MaterialTheme.typography.titleLarge, color = c.onSurface)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Connect your Twitch account to pull in your follows and their live status.",
+                tr(Str.FollowingSignInHintPhone),
                 style = MaterialTheme.typography.bodyLarge,
                 color = c.onSurfaceVariant,
             )
             Spacer(Modifier.height(24.dp))
             TvExpressiveButton(
-                text = "Sign in",
+                text = tr(Str.SignIn),
                 onClick = onSignIn,
                 style = TvButtonStyle.Filled,
                 size = TvButtonSize.Medium,
@@ -303,16 +308,16 @@ private fun ErrorBlock(reason: String?, onRetry: () -> Unit, focusRequester: Foc
     val c = PureTvTvTheme.colors
     TvPanel {
         Column {
-            Text("Couldn't load your follows", style = MaterialTheme.typography.titleLarge, color = c.onSurface)
+            Text(tr(Str.FollowingLoadFailed), style = MaterialTheme.typography.titleLarge, color = c.onSurface)
             Spacer(Modifier.height(8.dp))
             Text(
-                reason ?: "The last request failed. Check your connection and try again.",
+                reason ?: tr(Str.LastRequestFailed),
                 style = MaterialTheme.typography.bodyLarge,
                 color = c.onSurfaceVariant,
             )
             Spacer(Modifier.height(24.dp))
             TvExpressiveButton(
-                text = "Try again",
+                text = tr(Str.TryAgain),
                 onClick = onRetry,
                 style = TvButtonStyle.Tonal,
                 modifier = Modifier.focusRequester(focusRequester),
@@ -337,7 +342,7 @@ private fun LiveSection(
     firstCardFocusRequester: FocusRequester?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        TvSectionHeading("Live · ${rows.size}")
+        TvSectionHeading(tr(Str.FilterLive) + " · " + rows.size)
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(24.dp),
@@ -413,6 +418,7 @@ private fun TvFollowLiveCard(
             }
             Box(Modifier.fillMaxSize().background(c.cardScrim))
             TvLivePill(modifier = Modifier.align(Alignment.TopStart).padding(10.dp), height = 28.dp, pulse = false)
+            if (row.dropsEnabled) TvDropsPill(Modifier.align(Alignment.TopEnd).padding(10.dp))
             TvLiveUptimeText(startedAt = row.startedAt, modifier = Modifier.align(Alignment.BottomStart).padding(10.dp))
             Text(
                 text = formatTvViewerCount(row.viewerCount.toLong()),
@@ -430,7 +436,7 @@ private fun TvFollowLiveCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = row.gameName.ifBlank { "Live" },
+                text = row.gameName.ifBlank { tr(Str.FilterLive) },
                 style = MaterialTheme.typography.bodyMedium,
                 color = c.primary,
                 maxLines = 1,
@@ -454,7 +460,7 @@ private fun OfflineSection(
 ) {
     val c = PureTvTvTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        TvSectionHeading("Offline · ${rows.size}")
+        TvSectionHeading(tr(Str.Offline) + " · " + rows.size)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -525,7 +531,7 @@ private fun TvFollowOfflineRow(
             modifier = Modifier.weight(1f),
         )
         Text(
-            text = listOfNotNull(followNotes(row.pureTvOnly, alerts), "Offline").joinToString(" · "),
+            text = listOfNotNull(followNotes(row.pureTvOnly, alerts), tr(Str.Offline)).joinToString(" · "),
             style = PureTvTvType.data,
             color = if (focused) c.onPrimary else c.onSurfaceVariant,
         )
@@ -562,7 +568,7 @@ private fun TvFollowAvatar(displayName: String, imageUrl: String?, modifier: Mod
  * Twitch, and whether its go-live banner is on. Null when neither.
  */
 private fun followNotes(pureTvOnly: Boolean, alerts: Boolean): String? =
-    listOfNotNull("PureTV follow".takeIf { pureTvOnly }, "Go-live banner on".takeIf { alerts })
+    listOfNotNull(tr(Str.PureTvFollow).takeIf { pureTvOnly }, tr(Str.GoLiveBannerOn).takeIf { alerts })
         .joinToString(" · ")
         .ifBlank { null }
 

@@ -1,5 +1,9 @@
 package com.puretv.twitch.desktop.ui
 
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
+import com.puretv.twitch.core.model.ClipInfo
+
 /**
  * Where a PureTV window can be told to go: the vocabulary of "open in a new window" and
  * of the go-live toast. Kept apart from the private routes of [App] so other parts of the
@@ -21,7 +25,12 @@ sealed interface WindowDestination {
         val channelLogin: String = "",
         val title: String = "",
         val thumbnailUrl: String = "",
+        /** Where to start (a link's `t`), skipping the resume offer; null offers to resume as usual. */
+        val startMs: Long? = null,
     ) : WindowDestination
+
+    /** A clip playing, in the video player's clip mode. */
+    data class Clip(val clip: ClipInfo) : WindowDestination
 
     /** A category's page; [name] is shown as its title while it loads. */
     data class Category(val id: String, val name: String = "") : WindowDestination
@@ -39,7 +48,8 @@ internal data class StartScreen(
 )
 
 /** True for the destinations that start a video player, which count toward the player cap. */
-fun WindowDestination.startsPlayer(): Boolean = this is WindowDestination.Stream || this is WindowDestination.Vod
+fun WindowDestination.startsPlayer(): Boolean =
+    this is WindowDestination.Stream || this is WindowDestination.Vod || this is WindowDestination.Clip
 
 /**
  * The tab and screen a window shows for this destination. Anything that names nothing
@@ -53,11 +63,14 @@ internal fun WindowDestination.toStartScreen(): StartScreen = when (this) {
         if (videoId.isBlank()) StartScreen(Destination.HOME, Route.Top)
         else StartScreen(
             Destination.HOME,
-            Route.Vod(VodLaunch(videoId.trim(), channelLogin.trim().lowercase(), title, thumbnailUrl)),
+            Route.Vod(VodLaunch(videoId.trim(), channelLogin.trim().lowercase(), title, thumbnailUrl, startMs?.coerceAtLeast(0))),
         )
+    is WindowDestination.Clip ->
+        if (clip.slug.isBlank()) StartScreen(Destination.HOME, Route.Top)
+        else StartScreen(Destination.HOME, Route.Vod(VodLaunch.forClip(clip)))
     is WindowDestination.Category ->
         if (id.isBlank()) StartScreen(Destination.BROWSE, Route.Top)
-        else StartScreen(Destination.BROWSE, Route.Category(id.trim(), name.ifBlank { "Category" }))
+        else StartScreen(Destination.BROWSE, Route.Category(id.trim(), name.ifBlank { tr(Str.Category) }))
     is WindowDestination.Search -> StartScreen(Destination.SEARCH, Route.Top, query.trim().ifEmpty { null })
 }
 
@@ -77,9 +90,9 @@ internal fun screenName(route: Route, tab: Destination): String? = when (route) 
     Route.Top -> if (tab == Destination.HOME) null else tab.label
     is Route.Category -> route.gameName
     is Route.Channel -> route.login
-    is Route.Stream -> "${route.login} (live)"
-    is Route.Multi -> "Multi-stream"
-    is Route.Vod -> route.launch.title.ifBlank { "Video" }
+    is Route.Stream -> tr(Str.WindowLiveSuffix, "name" to route.login)
+    is Route.Multi -> tr(Str.MultiStream)
+    is Route.Vod -> route.launch.title.ifBlank { tr(Str.HistoryVideo) }
 }
 
 /**

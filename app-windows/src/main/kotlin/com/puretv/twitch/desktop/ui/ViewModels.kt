@@ -6,10 +6,16 @@ import com.puretv.twitch.core.adblock.AdBlockStrategy
 import com.puretv.twitch.core.api.ChannelSearchResult
 import com.puretv.twitch.core.api.DeviceAuth
 import com.puretv.twitch.core.api.DeviceCodeResponse
-import com.puretv.twitch.core.api.DevicePollResult
+import com.puretv.twitch.core.api.SignInOutcome
+import com.puretv.twitch.core.api.SignInProblem
+import com.puretv.twitch.core.api.retryLookup
+import com.puretv.twitch.core.api.requestCodeWithScopeFallback
+import com.puretv.twitch.core.api.runDeviceSignIn
+import com.puretv.twitch.core.api.viewerMessage
 import com.puretv.twitch.core.api.TokenResponse
 import com.puretv.twitch.core.api.TwitchApiClient
 import com.puretv.twitch.core.api.TwitchConfig
+import com.puretv.twitch.core.audio.AudioLevelling
 import com.puretv.twitch.core.chat.BadgeIndex
 import com.puretv.twitch.core.chat.BadgeRepository
 import com.puretv.twitch.core.chat.ChatChange
@@ -17,73 +23,87 @@ import com.puretv.twitch.core.chat.ChatCommandHandler
 import com.puretv.twitch.core.chat.ChatCommandRoom
 import com.puretv.twitch.core.chat.ChatRoomModes
 import com.puretv.twitch.core.chat.ChatSendOutcome
-import com.puretv.twitch.core.chat.ChatUserCard
-import com.puretv.twitch.core.chat.ChatUserCardLoader
-import com.puretv.twitch.core.chat.canReplyTo
-import com.puretv.twitch.core.chat.updatedFor
-import com.puretv.twitch.core.chat.localNoticeRow
-import com.puretv.twitch.core.emotes.UserEmoteRepository
-import com.puretv.twitch.core.emotes.ownTwitchEmotes
+import com.puretv.twitch.core.chat.roomModeRejections
 import com.puretv.twitch.core.chat.ChatTimeline
 import com.puretv.twitch.core.chat.ChatTimelineState
+import com.puretv.twitch.core.chat.ChatUserCard
+import com.puretv.twitch.core.chat.ChatUserCardLoader
 import com.puretv.twitch.core.chat.TwitchChatClient
 import com.puretv.twitch.core.chat.applying
 import com.puretv.twitch.core.chat.batchedEvery
+import com.puretv.twitch.core.chat.buildSelfEcho
+import com.puretv.twitch.core.chat.canReplyTo
+import com.puretv.twitch.core.chat.localNoticeRow
+import com.puretv.twitch.core.chat.outgoingChatBody
+import com.puretv.twitch.core.chat.updatedFor
 import com.puretv.twitch.core.di.TokenHolder
 import com.puretv.twitch.core.emotes.EmoteRepository
 import com.puretv.twitch.core.emotes.PickableEmote
 import com.puretv.twitch.core.emotes.ResolvedEmote
 import com.puretv.twitch.core.emotes.SevenTvEmoteDelta
-import com.puretv.twitch.core.chat.buildSelfEcho
-import com.puretv.twitch.core.chat.outgoingChatBody
 import com.puretv.twitch.core.emotes.SevenTvEventClient
 import com.puretv.twitch.core.emotes.SevenTvPaint
 import com.puretv.twitch.core.emotes.SevenTvPaintStore
+import com.puretv.twitch.core.emotes.UserEmoteRepository
+import com.puretv.twitch.core.emotes.visibleDownProviders
 import com.puretv.twitch.core.emotes.applySevenTvDelta
-import com.puretv.twitch.core.emotes.buildEmoteIndex
 import com.puretv.twitch.core.emotes.applyThirdPartyEmotes
+import com.puretv.twitch.core.emotes.buildEmoteIndex
 import com.puretv.twitch.core.emotes.buildPickableEmotes
+import com.puretv.twitch.core.emotes.ownTwitchEmotes
 import com.puretv.twitch.core.emotes.prioritizeThirdParty
-import com.puretv.twitch.core.model.ChannelEmote
-import com.puretv.twitch.core.model.EmoteProvider
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.core.model.AppSettings
 import com.puretv.twitch.core.model.Badge
+import com.puretv.twitch.core.model.CategorySort
+import com.puretv.twitch.core.model.ChannelEmote
 import com.puretv.twitch.core.model.ChannelInfo
 import com.puretv.twitch.core.model.ChatMessage
+import com.puretv.twitch.core.model.EmoteProvider
 import com.puretv.twitch.core.model.GameInfo
-import com.puretv.twitch.core.model.sortedCategories
-import com.puretv.twitch.core.model.CategorySort
-import com.puretv.twitch.core.model.StreamInfo
-import com.puretv.twitch.core.model.StreamQuality
 import com.puretv.twitch.core.model.PlaybackBackend
+import com.puretv.twitch.core.model.StreamInfo
+import com.puretv.twitch.core.stream.dropsEnabled
+import com.puretv.twitch.core.model.StreamQuality
 import com.puretv.twitch.core.model.UpscalingMode
+import com.puretv.twitch.core.model.sortedCategories
 import com.puretv.twitch.core.perf.StreamOpenTiming
-import com.puretv.twitch.core.stream.PlayableStreamCache
-import com.puretv.twitch.core.stream.Failure
-import com.puretv.twitch.core.stream.FailureKind
-import com.puretv.twitch.core.stream.StreamFailures
+import com.puretv.twitch.core.perf.TimingLog
 import com.puretv.twitch.core.repository.ChannelRepository
 import com.puretv.twitch.core.repository.StreamRepository
+import com.puretv.twitch.core.stream.Failure
+import com.puretv.twitch.core.stream.FailureKind
+import com.puretv.twitch.core.stream.LiveLatency
+import com.puretv.twitch.core.stream.PlayableStreamCache
+import com.puretv.twitch.core.stream.StreamFailures
 import com.puretv.twitch.desktop.auth.DesktopOAuthManager
 import com.puretv.twitch.desktop.data.DesktopSettingsStore
 import com.puretv.twitch.desktop.data.FollowStore
 import com.puretv.twitch.desktop.data.FollowedChannel
-import com.puretv.twitch.desktop.player.LocalStreamProxy
-import com.puretv.twitch.desktop.player.PlaybackStallWatchdog
+import com.puretv.twitch.desktop.data.HistoryWriter
 import com.puretv.twitch.desktop.player.ChannelClaims
-import com.puretv.twitch.desktop.player.PlayTicket
-import com.puretv.twitch.desktop.player.ProxyUnavailableException
 import com.puretv.twitch.desktop.player.DesktopPlayer
+import com.puretv.twitch.desktop.player.LocalStreamProxy
+import com.puretv.twitch.desktop.player.NETWORK_TROUBLE_GRACE_MS
+import com.puretv.twitch.desktop.player.NetworkReturnDetector
+import com.puretv.twitch.desktop.player.PlayTicket
+import com.puretv.twitch.desktop.player.PlaybackStallWatchdog
+import com.puretv.twitch.desktop.player.PlayerStatus
+import com.puretv.twitch.desktop.player.ProxyUnavailableException
 import com.puretv.twitch.desktop.player.audioLevellingInUse
-import com.puretv.twitch.core.audio.AudioLevelling
+import com.puretv.twitch.desktop.player.liveStreamTroubled
+import com.puretv.twitch.desktop.ui.emotes.ChatEmotePrefetcher
+import com.puretv.twitch.desktop.ui.emotes.PickerEmoteWarmer
+import com.puretv.twitch.desktop.ui.emotes.EmoteDownloader
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -120,6 +140,7 @@ data class FollowCardState(
     val title: String = "",
     val gameName: String = "",
     val thumbnailUrl: String = "",
+    val dropsEnabled: Boolean = false,
 )
 
 data class HomeUiState(
@@ -145,10 +166,16 @@ class HomeViewModel(
     private val followedLiveFor: (suspend (userId: String) -> List<StreamInfo>)? = null,
     /** Bumped when a follow changes, here or on twitch.tv (FollowStatus.changes). */
     private val followChanges: Flow<Int> = emptyFlow(),
+    /** Wall-clock millis, for deciding when the page is stale. */
+    private val now: () -> Long = System::currentTimeMillis,
 ) : DesktopViewModel() {
     // Seeded from the in-memory session flag so a signed-in cold start never
-    // flashes the signed-out layout before the first emission.
-    private val _state = MutableStateFlow(HomeUiState(isLoggedIn = settingsStore.isLoggedIn))
+    // flashes the signed-out layout before the first emission, and with any directory
+    // already fetched, so a cached Home shows its cards from the first frame (and an
+    // uncached one its skeleton, never an empty page).
+    private val _state = streamRepository.topStreams.value.let { cached ->
+        MutableStateFlow(HomeUiState(isLoggedIn = settingsStore.isLoggedIn, topStreams = cached, isLoading = cached.isEmpty()))
+    }
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
     // Live status of followed channels: PureTV follows, plus Twitch follows while
@@ -160,8 +187,14 @@ class HomeViewModel(
     // the load in flight instead of racing it.
     private var loadJob: Job? = null
 
+    // When the last load finished, or null before the first one has.
+    @Volatile private var loadedAt: Long? = null
+
     init {
-        load(showSkeleton = true)
+        // The repository keeps the last directory it fetched. With streams already in hand
+        // (Home opened again, or another window loaded them) the page shows them at once and
+        // refreshes underneath, instead of putting skeletons over cards it could show.
+        load(showSkeleton = streamRepository.topStreams.value.isEmpty())
         scope.launch {
             combine(
                 streamRepository.topStreams,
@@ -227,6 +260,7 @@ class HomeViewModel(
                     title = s.title,
                     gameName = s.gameName,
                     thumbnailUrl = s.thumbnailUrl,
+                    dropsEnabled = s.dropsEnabled,
                 )
             }
         return (followed
@@ -242,6 +276,7 @@ class HomeViewModel(
                     title = s.title,
                     gameName = s.gameName,
                     thumbnailUrl = s.thumbnailUrl,
+                    dropsEnabled = s.dropsEnabled,
                 ) else FollowCardState(
                     login = ch.login,
                     userId = ch.id,
@@ -260,12 +295,23 @@ class HomeViewModel(
 
     fun refresh() = load(showSkeleton = false)
 
+    /**
+     * Home was shown again. The view model lives as long as the window (App holds it), so
+     * coming back is instant; it refreshes quietly, with no skeleton, only once what it
+     * shows is older than [STALE_MS].
+     */
+    fun refreshIfStale() {
+        val at = loadedAt ?: return // the first load is still in flight
+        if (now() - at >= STALE_MS && loadJob?.isActive != true) refresh()
+    }
+
     private fun load(showSkeleton: Boolean) {
         loadJob?.cancel()
         loadJob = scope.launch {
             if (showSkeleton) _state.update { it.copy(isLoading = true) }
             loadDirectory()
             refreshFollowedLive()
+            loadedAt = now()
             _state.update { it.copy(isLoading = false) }
         }
     }
@@ -299,6 +345,9 @@ class HomeViewModel(
     private companion object {
         // Enough to fill the shelf on a wide window; Browse has the full list.
         const val HOME_CATEGORY_COUNT = 12
+
+        /** Older than this, returning to Home refreshes the directory underneath it. */
+        const val STALE_MS = 60_000L
     }
 }
 
@@ -355,7 +404,7 @@ class BrowseViewModel(
                 }
                 .onFailure { e ->
                     if (e is CancellationException) throw e
-                    _state.update { it.copy(isLoading = false, error = StreamFailures.classify(e).sentence("Couldn't load categories")) }
+                    _state.update { it.copy(isLoading = false, error = StreamFailures.classify(e).sentence(tr(Str.CategoriesLoadFailed))) }
                 }
         }
     }
@@ -365,8 +414,17 @@ class BrowseViewModel(
      * keeps what is already shown and stops asking; the screen's Retry starts over.
      */
     fun loadMore() {
-        if (cursor == null || loadJob?.isActive == true) return
-        loadJob = scope.launch { nextPage() }
+        val shown = _state.value
+        if (cursor == null || shown.isLoading || shown.isLoadingMore) return
+        // The first page's job is still finishing for a moment after it shows that page: wait
+        // for it rather than drop the request (that dropped a scroll's "more" now and then).
+        val inFlight = loadJob?.takeIf { it.isActive }
+        // Marked now, so a second call before this one starts is ignored.
+        _state.update { it.copy(isLoadingMore = true) }
+        loadJob = scope.launch {
+            inFlight?.join()
+            if (cursor == null) _state.update { it.copy(isLoadingMore = false, canLoadMore = false) } else nextPage()
+        }
     }
 
     /** Shows the categories in [sort] order from now on, and remembers the choice. */
@@ -469,7 +527,7 @@ class CategoryViewModel(
             _state.update { it.copy(isLoading = true, error = null) }
             runCatching { streamRepository.streamsForGame(gameId) }
                 .onSuccess { streams -> _state.update { it.copy(streams = streams, isLoading = false, error = null) } }
-                .onFailure { e -> _state.update { it.copy(isLoading = false, error = StreamFailures.classify(e).sentence("Couldn't load this category")) } }
+                .onFailure { e -> _state.update { it.copy(isLoading = false, error = StreamFailures.classify(e).sentence(tr(Str.CategoryLoadFailed))) } }
         }
     }
 }
@@ -523,7 +581,7 @@ class SearchViewModel(private val channelRepository: ChannelRepository) : Deskto
                             results = emptyList(),
                             categories = emptyList(),
                             isSearching = false,
-                            error = StreamFailures.classify(e).sentence("Search failed"),
+                            error = StreamFailures.classify(e).sentence(tr(Str.SearchFailed)),
                         )
                     }
                 }
@@ -542,13 +600,31 @@ data class StreamUiState(
     val playableUrl: String? = null,
     val currentQuality: StreamQuality = StreamQuality.AUTO,
     val adBlockStatus: AdBlockStatus = AdBlockStatus.UNKNOWN,
+    /** While a break is held with nothing clean to play: when it should end (wall clock), for the pill's countdown. */
+    val adBreakEndsAtMs: Long? = null,
+    val isLoading: Boolean = true,
+    /** A stream-level fatal error (e.g. the local proxy port is in use). Distinct from
+     *  a transient player-engine error; shown in place of the video with priority. */
+    val fatalError: String? = null,
+)
+
+/**
+ * The stream's chat, apart from [StreamUiState]. A busy chat changes about ten times a
+ * second; kept in the player's state, every batch re-ran the whole stream screen (the
+ * video column, both bars, the overlay window). Only the chat panel collects this.
+ */
+data class StreamChatState(
     val chatMessages: List<ChatMessage> = emptyList(),
     /** Messages that @-mention the local viewer, kept in their own buffer so the
      *  Mentions tab survives the main chat buffer churning past its cap. */
     val mentionMessages: List<ChatMessage> = emptyList(),
     /** Slow, emote-only, followers-only and sub-only, shown above the composer. */
     val roomModes: ChatRoomModes = ChatRoomModes(),
+    /** Messages refused because of a room mode (slow, subs-only, ...); brings the chips back. */
+    val roomModeRefusals: Int = 0,
     val emotes: List<PickableEmote> = emptyList(),
+    /** Emote providers (7TV, BTTV, FFZ) that failed their last load, so the picker can say so. */
+    val emoteProvidersDown: Set<EmoteProvider> = emptySet(),
     /** Resolved chat badge art (global ∪ channel) for rendering real badge icons. */
     val badges: BadgeIndex = BadgeIndex.EMPTY,
     /** True only when we hold both a token and the token-owner's login (can speak). */
@@ -557,10 +633,6 @@ data class StreamUiState(
     val selfLogin: String? = null,
     /** The message the composer is currently replying to, if any. */
     val replyingTo: ChatMessage? = null,
-    val isLoading: Boolean = true,
-    /** A stream-level fatal error (e.g. the local proxy port is in use). Distinct from
-     *  a transient player-engine error; shown in place of the video with priority. */
-    val fatalError: String? = null,
     /** 7TV name paints by chatter Twitch id, an immutable snapshot (see [SevenTvPaintStore]). */
     val namePaints: Map<String, SevenTvPaint> = emptyMap(),
     /** The open chat user card (a click on a name, or `/user name`), if any. */
@@ -570,11 +642,24 @@ data class StreamUiState(
 /** How often learned 7TV name paints reach the chat: at most twice a second. */
 private const val NAME_PAINT_BATCH_MS = 500L
 
+/** How long after a stream opens the emote picker starts loading in the background. */
+private const val PICKER_WARM_DELAY_MS = 3_000L
+
 /** Stream failures no retry can fix: say why straight away. */
 internal val FINAL_FAILURES = setOf(FailureKind.OFFLINE, FailureKind.RESTRICTED, FailureKind.REGION_BLOCKED)
 
 /** Pauses before each automatic retry of a failed stream on Windows. */
 internal val AUTO_RETRY_DELAYS_MS = longArrayOf(2_000, 5_000, 10_000)
+
+/** How often a playing live stream records its place in the watch history. */
+private const val HISTORY_EVERY_MS = 30_000L
+
+/**
+ * How far behind live the desktop players are taken to be for the history. Neither
+ * libVLC nor mpv reports its distance from the live edge, so this is VLC's low latency
+ * start point, close enough to land a resumed VOD within seconds of where it was left.
+ */
+private const val HISTORY_BEHIND_LIVE_MS = LiveLatency.VLC_LIVE_DELAY_MS
 
 class StreamViewModel(
     private val channelLogin: String,
@@ -598,9 +683,21 @@ class StreamViewModel(
     private val chatCommands: ChatCommandHandler = ChatCommandHandler(apiClient),
     // Fills in the chat user card: profile and follow date.
     private val userCardLoader: ChatUserCardLoader,
+    // Prefetches chat emotes into the image disk cache; null (tests) skips it.
+    emoteDownloader: EmoteDownloader? = null,
+    // Records where in the broadcast the viewer is, for History; null (tests) records nothing.
+    private val historyWriter: HistoryWriter? = null,
 ) : DesktopViewModel() {
     private val _state = MutableStateFlow(StreamUiState())
     val state: StateFlow<StreamUiState> = _state.asStateFlow()
+
+    /** The channel this session plays. */
+    val login: String get() = channelLogin
+
+    /** The player this session plays on, for the mini player's play and pause button. */
+    val playerStatus: StateFlow<PlayerStatus> get() = vlcPlayer.status
+    private val _chat = MutableStateFlow(StreamChatState())
+    val chat: StateFlow<StreamChatState> = _chat.asStateFlow()
 
     // The open user card's lookups; replaced when another name is clicked.
     @Volatile private var userCardJob: Job? = null
@@ -608,6 +705,11 @@ class StreamViewModel(
     // Taken the moment this view model is built, which is before the previous screen's
     // view model is cleaned up: its stop must not reach the stream started here.
     private val ticket = playTicket.issue()
+
+    // True once this screen's stream has played, so leaving (or flipping away, when the
+    // next screen already holds the player) still records where the viewer got to.
+    // Declared before init, whose collector sets it.
+    @Volatile private var sawPlaying = false
 
     // Identity for the optimistic local echo of our own sent messages — Twitch
     // never echoes your own PRIVMSG back. Captured from USERSTATE/GLOBALUSERSTATE.
@@ -618,11 +720,21 @@ class StreamViewModel(
     // From GLOBALUSERSTATE only, so our own echoed lines can wear our 7TV name paint.
     private var selfUserId: String = ""
     private var echoCounter = 0
-    private val chatTimeline = ChatTimeline(channelLogin, selfLogin = { selfLogin }, clock = System::currentTimeMillis)
+    private val chatTimeline = ChatTimeline(
+        channelLogin, selfLogin = { selfLogin }, clock = System::currentTimeMillis,
+        isBlocked = chatCommands.blocked::contains,
+    )
     private val playbackStallWatchdog = PlaybackStallWatchdog()
     private val openTiming = StreamOpenTiming(channelLogin)
     // Automatic retries after a player error; reset once the stream plays again.
     @Volatile private var autoRetries = 0
+    // When the stream was last (re)started, so a retry that was waiting out its pause
+    // does not start it a second time after something else already has.
+    @Volatile private var lastStartMs = 0L
+    // The error on screen came from retries running out, so a working network may clear it.
+    private val recoverableFailure = MutableStateFlow(false)
+    // Looks at the network while (and only while) the stream is in trouble.
+    @Volatile private var networkWatch: Job? = null
 
     // Written on the emote-load coroutine, read on the chat-collect + send paths.
     // Safe as a @Volatile reference because the map is immutable after publish:
@@ -677,7 +789,7 @@ class StreamViewModel(
                     it.copy(
                         isLoading = false,
                         fatalError = (proxyStart.exceptionOrNull() as? ProxyUnavailableException)?.message
-                            ?: "PureTV's local video proxy could not start. Try closing other PureTV windows and reopening this stream.",
+                            ?: tr(Str.StreamProxyFailed),
                     )
                 }
                 return@launch
@@ -705,7 +817,7 @@ class StreamViewModel(
             channel?.let { ch ->
                 scope.launch {
                     val badgeIndex = runCatching { badgeRepository.loadForChannel(ch.id) }.getOrDefault(BadgeIndex.EMPTY)
-                    _state.update { it.copy(badges = badgeIndex) }
+                    _chat.update { it.copy(badges = badgeIndex) }
                 }
             }
             val twitchChannelLookup = async {
@@ -718,6 +830,11 @@ class StreamViewModel(
             // pass rebuilds the indices and picker (honoring the provider toggles and
             // priority) and re-maps messages that arrived before emotes loaded.
             twitchGlobalEmotes = twitchGlobalLookup.await()
+            scope.launch {
+                emoteRepository.degradedProviders.collect { down ->
+                    _chat.update { it.copy(emoteProvidersDown = visibleDownProviders(down, enabledThirdPartyProviders())) }
+                }
+            }
             emoteRepository.thirdPartyEmotes(channel?.id, channel?.login).collect { emotes ->
                 tpGlobalEmotes = emotes.global
                 tpChannelEmotes = emotes.channel
@@ -729,12 +846,50 @@ class StreamViewModel(
             userEmotesRequested = true
             loadUserEmotes()
             // Subscribe to live 7TV emote add/remove for this channel (EventAPI),
-            // plus name paints (receive only, no 7TV presence is ever sent).
-            channel?.let { sevenTvEventClient.connect(it.id, cosmetics = true) }
+            // plus name paints (receive only, no 7TV presence is ever sent). The set id
+            // comes from the emote load above, so 7TV's user payload is fetched once.
+            channel?.let {
+                sevenTvEventClient.connect(it.id, cosmetics = true, knownSet = emoteRepository.sevenTvEmoteSet(it.id))
+            }
         }
         // Live 7TV emote updates: fold each delta into the channel set and rebuild.
         scope.launch {
             sevenTvEventClient.updates.collect { applyEmoteDelta(it) }
+        }
+        // Watch history: where in the broadcast the viewer is, every so often while it
+        // plays, so an ended broadcast can pick up in its VOD (see core WatchHistory).
+        if (historyWriter != null) {
+            scope.launch {
+                vlcPlayer.status.map { it.isPlaying }.distinctUntilChanged().collect { playing ->
+                    if (playing && playTicket.isCurrent(ticket)) sawPlaying = true
+                }
+            }
+            scope.launch {
+                while (true) {
+                    delay(HISTORY_EVERY_MS)
+                    liveHistoryPoint()?.let { info -> historyWriter.live(info, HISTORY_BEHIND_LIVE_MS) }
+                }
+            }
+        }
+        // Emotes of new chat lines download on this screen's scope, so a row scrolling
+        // away cannot cancel them part way (#50). Rows re-mapped when emotes load count too.
+        emoteDownloader?.let { downloader ->
+            val prefetcher = ChatEmotePrefetcher(scope, downloader)
+            scope.launch {
+                chat.map { it.chatMessages }.distinctUntilChanged { a, b -> a === b }
+                    .collect { prefetcher.offer(it, settingsStore.settings.value.animateEmotes) }
+            }
+        }
+        // The emote picker's images load in the background while the stream plays, so the
+        // picker opens full (stills only; see PickerEmoteWarmer). After a short wait, so
+        // the stream's own start and the chat's first emotes go first.
+        emoteDownloader?.let { downloader ->
+            val warmer = PickerEmoteWarmer(scope, downloader)
+            scope.launch {
+                delay(PICKER_WARM_DELAY_MS)
+                chat.map { it.emotes }.distinctUntilChanged { a, b -> a === b }
+                    .collect { warmer.offer(it) }
+            }
         }
         // 7TV name paints: this one collector owns the store (the scope is
         // multi-threaded), and chat gets an immutable snapshot at most twice a
@@ -746,7 +901,7 @@ class StreamViewModel(
                 batch.forEach { if (paintStore.apply(it)) changed = true }
                 if (changed) {
                     val snapshot = paintStore.snapshot()
-                    _state.update { it.copy(namePaints = snapshot) }
+                    _chat.update { it.copy(namePaints = snapshot) }
                 }
             }
         }
@@ -762,6 +917,9 @@ class StreamViewModel(
         }
         scope.launch {
             adBlockEngine.statusFor(channelLogin).collect { status -> _state.update { it.copy(adBlockStatus = status) } }
+        }
+        scope.launch {
+            adBlockEngine.breakEndsAtFor(channelLogin).collect { ends -> _state.update { it.copy(adBreakEndsAtMs = ends) } }
         }
         scope.launch {
             // The first picture: VLC opening its video output for this stream. Its
@@ -797,8 +955,13 @@ class StreamViewModel(
                     failure != null && failure.kind in FINAL_FAILURES ->
                         _state.update { it.copy(fatalError = failure.message()) }
                     autoRetries < AUTO_RETRY_DELAYS_MS.size -> {
+                        val pausedAt = System.currentTimeMillis()
                         delay(AUTO_RETRY_DELAYS_MS[autoRetries])
+                        // Restarted meanwhile (a quality pick, the network coming back): that
+                        // start is the retry, and a second one would only cut it short.
+                        if (lastStartMs >= pausedAt) return@collect
                         autoRetries++
+                        TimingLog.log("stream.restart", 0, "$channelLogin retry")
                         // Read again after the pause: a quality picked meanwhile is the
                         // one to retry, and a stream that recovered needs no restart.
                         val latest = _state.value.playableUrl ?: return@collect
@@ -807,10 +970,25 @@ class StreamViewModel(
                         playbackStallWatchdog.reset()
                         startPlayback(latest)
                     }
-                    else -> _state.update {
-                        it.copy(fatalError = (failure ?: Failure(FailureKind.UNKNOWN, error)).message())
+                    else -> {
+                        // Marked first, so the error never reads as a final one in between.
+                        recoverableFailure.value = true
+                        _state.update {
+                            it.copy(fatalError = (failure ?: Failure(FailureKind.UNKNOWN, error)).message())
+                        }
                     }
                 }
+            }
+        }
+        scope.launch {
+            // A stream that failed or stalls because the network dropped comes back as
+            // soon as the network does, instead of ending on an error after its retries
+            // (see NetworkReturnDetector). Nothing is looked at while it plays.
+            val screen = _state.map { (it.playableUrl != null) to (it.fatalError != null) }.distinctUntilChanged()
+            combine(vlcPlayer.status, screen, recoverableFailure) { status, (hasUrl, failureShown), recoverable ->
+                liveStreamTroubled(hasUrl, failureShown, recoverable, status)
+            }.distinctUntilChanged().collect { troubled ->
+                if (troubled && networkWatch?.isActive != true) networkWatch = scope.launch { watchNetworkWhileTroubled() }
             }
         }
         scope.launch {
@@ -825,9 +1003,14 @@ class StreamViewModel(
                     playbackStallWatchdog.reset()
                     continue
                 }
-                if (playbackStallWatchdog.sample(vlcPlayer.status.value, System.currentTimeMillis())) {
-                    // A stalled session should not be reused: mint a fresh one.
-                    playableStreamCache.invalidate(channelLogin)
+                val now = System.currentTimeMillis()
+                if (playbackStallWatchdog.sample(vlcPlayer.status.value, now, localStreamProxy.adHoldActivityMs(channelLogin))) {
+                    // The first restart keeps the session (a fresh one can open on a pre-roll); one that
+                    // follows a restart that did not help gives it up (see mintsFreshSession).
+                    val fresh = playbackStallWatchdog.mintsFreshSession
+                    TimingLog.log("stream.restart", 0, "$channelLogin watchdog")
+                    localStreamProxy.noteWatchdogRestart(channelLogin, "no playback progress, " + if (fresh) "new session" else "same session")
+                    if (fresh) playableStreamCache.invalidate(channelLogin)
                     startPlayback(url)
                 }
             }
@@ -840,10 +1023,13 @@ class StreamViewModel(
             // silently killing the whole chat coroutine (audit U5).
             val saved = runCatching { settingsStore.loadTokens() }.getOrNull()
             selfLogin = saved?.login
-            _state.update { it.copy(canChat = saved?.accessToken != null && saved.login != null, selfLogin = saved?.login) }
+            _chat.update { it.copy(canChat = saved?.accessToken != null && saved.login != null, selfLogin = saved?.login) }
             // Each redial reads the sign-in again: the token is refreshed about every 4 hours
             // while a stream can stay open far longer.
             val loadHistory = settingsStore.settings.value.chatHistory
+            chatCommands.blocked.ensureLoaded()
+            // Blocks made on twitch.tv count too (when the sign-in allows reading them).
+            scope.launch { runCatching { chatCommands.syncBlockedFromTwitch(System.currentTimeMillis()) } }
             chatClient.connect(channelLogin, saved?.accessToken, saved?.login, loadHistory) {
                 settingsStore.loadTokens()?.let { it.accessToken to it.login } ?: (null to null)
             }
@@ -869,13 +1055,17 @@ class StreamViewModel(
                     },
                     decorate = { it.copy(parsedParts = applyThirdPartyEmotes(it.parsedParts, emoteIndex)) },
                 )
-                if (changes.isNotEmpty()) _state.update { it.withChat(changes) }
+                val refusals = roomModeRejections(batch)
+                if (changes.isNotEmpty() || refusals > 0) _chat.update {
+                    val next = it.withChat(changes)
+                    if (refusals > 0) next.copy(roomModeRefusals = next.roomModeRefusals + refusals) else next
+                }
             }
         }
     }
 
     /** [changes] applied to the chat rows, mentions and room modes (see [applying]). */
-    private fun StreamUiState.withChat(changes: List<ChatChange>): StreamUiState {
+    private fun StreamChatState.withChat(changes: List<ChatChange>): StreamChatState {
         val before = ChatTimelineState(chatMessages, mentionMessages, roomModes)
         val after = before.applying(changes)
         return if (after === before) this
@@ -897,7 +1087,41 @@ class StreamViewModel(
      * player's default delay.
      */
     private fun startPlayback(url: String) {
+        lastStartMs = System.currentTimeMillis()
         vlcPlayer.play(url, lowLatency = settingsStore.settings.value.lowLatencyMode)
+    }
+
+    private fun troubled(): Boolean =
+        _state.value.let { liveStreamTroubled(it.playableUrl != null, it.fatalError != null, recoverableFailure.value, vlcPlayer.status.value) }
+
+    /**
+     * Waits out an ordinary start or rebuffer, then looks at the network until it is
+     * back or the stream recovers by itself. Once back: chat redials (a connected one
+     * ignores it) and the stream starts again on a fresh session, once per return:
+     * if the network drops again before the picture is back, the next return counts.
+     */
+    private suspend fun watchNetworkWhileTroubled() {
+        delay(NETWORK_TROUBLE_GRACE_MS)
+        while (troubled()) {
+            if (!NetworkReturnDetector.awaitReturn(stillNeeded = ::troubled)) return
+            restartAfterNetworkReturn()
+            // Let the restart get going before looking again.
+            delay(NETWORK_TROUBLE_GRACE_MS)
+        }
+    }
+
+    private fun restartAfterNetworkReturn() {
+        chatClient.redialNow()
+        val url = _state.value.playableUrl ?: return
+        // A stream that cannot play (offline, restricted) keeps its explanation.
+        if (_state.value.fatalError != null && !recoverableFailure.value) return
+        autoRetries = 0
+        TimingLog.log("stream.restart", 0, "$channelLogin network")
+        _state.update { it.copy(fatalError = null) }
+        recoverableFailure.value = false
+        playableStreamCache.invalidate(channelLogin)
+        playbackStallWatchdog.reset()
+        startPlayback(url)
     }
 
     /** A quality picked in the player: played now and kept for next time (see [StreamQuality.preferenceFor]). */
@@ -952,6 +1176,27 @@ class StreamViewModel(
 
     fun togglePlayPause() = vlcPlayer.togglePlayPause()
 
+    /**
+     * True while there is a stream worth keeping in the mini player: it has been asked to
+     * play and has not failed for good. An offline or failed one ends instead of docking.
+     */
+    val isPlayable: Boolean
+        get() = _state.value.let { it.playableUrl != null && it.fatalError == null }
+
+    /**
+     * The video surface had to be made again (its native window went away under it, see
+     * SharedVideoSurface): start the stream again so the player binds the new one. Only
+     * while this screen's stream is the one on the player.
+     */
+    fun restartOnNewSurface() {
+        val url = _state.value.playableUrl ?: return
+        if (!playTicket.isCurrent(ticket)) return
+        // Logged like the other automatic restarts, so an unexpected one can be traced.
+        TimingLog.log("stream.restart", 0, "$channelLogin surface")
+        playbackStallWatchdog.reset()
+        startPlayback(url)
+    }
+
     fun setVolume(volume: Int) = vlcPlayer.setVolume(volume)
 
     fun toggleMute() = vlcPlayer.toggleMute()
@@ -961,11 +1206,11 @@ class StreamViewModel(
      * rejects any other parent id (our own echoed lines, system rows, deleted ones).
      */
     fun startReply(m: ChatMessage) {
-        if (m.canReplyTo()) _state.update { it.copy(replyingTo = m) }
+        if (m.canReplyTo()) _chat.update { it.copy(replyingTo = m) }
     }
 
     fun cancelReply() {
-        _state.update { it.copy(replyingTo = null) }
+        _chat.update { it.copy(replyingTo = null) }
     }
 
     /**
@@ -973,6 +1218,14 @@ class StreamViewModel(
      * calls since Twitch retired IRC commands; core runs them and the result shows as
      * a line only the viewer sees. Anything else is chat, sent and echoed below.
      */
+    /** The picker's refresh button: asks every emote provider again, right now. */
+    fun refreshEmotes() = scope.launch {
+        val channel = _state.value.channel
+        tpGlobalEmotes = emoteRepository.loadGlobalEmotes()
+        if (channel != null) tpChannelEmotes = emoteRepository.refreshChannelEmotes(channel.id, channel.login)
+        rebuildEmoteIndicesAndPublish()
+    }
+
     fun sendChatMessage(text: String) = scope.launch {
         val room = ChatCommandRoom(
             channelLogin = channelLogin,
@@ -981,16 +1234,19 @@ class StreamViewModel(
         )
         when (val outcome = chatCommands.handle(text, room)) {
             is ChatSendOutcome.SendMessage -> sendAndEcho(outcome.wireText, outcome.echoText)
-            is ChatSendOutcome.Notice -> showNotice(outcome.text)
+            is ChatSendOutcome.Notice -> {
+                outcome.hideLogin?.let { login -> _chat.update { it.withChat(listOf(ChatChange.RemoveUser(login))) } }
+                showNotice(outcome.text)
+            }
             // `/user name`: their card, dressed from their latest line here if they have one.
-            is ChatSendOutcome.ShowUser -> openUserCard(ChatUserCard.forLogin(outcome.login, _state.value.chatMessages))
+            is ChatSendOutcome.ShowUser -> openUserCard(ChatUserCard.forLogin(outcome.login, _chat.value.chatMessages))
             ChatSendOutcome.Done -> {}
         }
     }
 
     private fun showNotice(text: String) {
         val row = localNoticeRow("cmd-" + (noticeCounter++).toString(), channelLogin, text, System.currentTimeMillis())
-        _state.update { it.withChat(listOf(ChatChange.Add(row))) }
+        _chat.update { it.withChat(listOf(ChatChange.Add(row))) }
     }
 
     /**
@@ -1003,11 +1259,11 @@ class StreamViewModel(
 
     private fun openUserCard(card: ChatUserCard) {
         userCardJob?.cancel()
-        _state.update { it.copy(userCard = card) }
+        _chat.update { it.copy(userCard = card) }
         // Only this card: a lookup finishing after another name was clicked is dropped.
         userCardJob = scope.launch {
             userCardLoader.fill(card, channelLogin) { change ->
-                _state.update { s -> s.copy(userCard = s.userCard.updatedFor(card.login, change)) }
+                _chat.update { s -> s.copy(userCard = s.userCard.updatedFor(card.login, change)) }
             }
         }
     }
@@ -1015,7 +1271,7 @@ class StreamViewModel(
     fun dismissUserCard() {
         userCardJob?.cancel()
         userCardJob = null
-        _state.update { it.copy(userCard = null) }
+        _chat.update { it.copy(userCard = null) }
     }
 
     /**
@@ -1035,7 +1291,7 @@ class StreamViewModel(
 
     /** Sends [wireText] and echoes [echoText] (the same, except for `/me`, which echoes just its words). */
     private suspend fun sendAndEcho(wireText: String, echoText: String) {
-        val replyParent = _state.value.replyingTo
+        val replyParent = _chat.value.replyingTo
         chatClient.sendMessage(channelLogin, wireText, replyParent?.id)
         // Optimistic local echo: Twitch never sends our own message back to us,
         // so render it ourselves or the sender never sees what they typed.
@@ -1056,7 +1312,7 @@ class StreamViewModel(
             userId = selfUserId,
         )
         val echoed = listOf(ChatChange.Add(echo))
-        _state.update { it.withChat(echoed).copy(replyingTo = null) }
+        _chat.update { it.withChat(echoed).copy(replyingTo = null) }
     }
 
     /** Rebuild both emote indices + the picker list from the current source lists and
@@ -1075,7 +1331,7 @@ class StreamViewModel(
         emoteIndex = buildEmoteIndex(tpChan, tpGlob)
         selfEchoIndex = buildEmoteIndex(tpChan, tpGlob, ownTwitchEmotes(twitchChannelEmotes, userTwitchEmotes), twitchGlobalEmotes)
         val picks = buildPickableEmotes(twitchChannelEmotes, tpChan, twitchGlobalEmotes, tpGlob, twitchUser = userTwitchEmotes)
-        _state.update { st ->
+        _chat.update { st ->
             st.copy(
                 emotes = picks,
                 chatMessages = st.chatMessages.map {
@@ -1108,7 +1364,20 @@ class StreamViewModel(
         rebuildEmoteIndicesAndPublish()
     }
 
+    /**
+     * The stream to record now: null unless this screen's stream is the one playing.
+     * A paused stream, or one another screen has taken over, has no meaningful
+     * "where in the broadcast".
+     */
+    private fun liveHistoryPoint(): StreamInfo? {
+        val info = _state.value.streamInfo ?: return null
+        if (!playTicket.isCurrent(ticket) || !vlcPlayer.status.value.isPlaying) return null
+        return info
+    }
+
     override fun onCleared() {
+        // The last point, before the player is stopped below. The writer has its own scope.
+        if (sawPlaying) _state.value.streamInfo?.let { historyWriter?.live(it, HISTORY_BEHIND_LIVE_MS) }
         chatClient.disconnect()
         sevenTvEventClient.disconnect()
         // Only when no newer screen has taken the player (a flip or a rail click builds
@@ -1204,6 +1473,9 @@ class SettingsViewModel(
     fun setLowLatency(enabled: Boolean) =
         settingsStore.updateSettings { it.copy(lowLatencyMode = enabled) }
 
+    fun setMiniPlayerOnLeave(enabled: Boolean) =
+        settingsStore.updateSettings { it.copy(miniPlayerOnLeave = enabled) }
+
     fun setAudioNormalizer(enabled: Boolean) {
         settingsStore.updateSettings { it.copy(audioNormalizer = enabled) }
         onAudioLevellingChange(settingsStore.settings.value.audioLevellingInUse())
@@ -1243,6 +1515,8 @@ data class LoginUiState(
     val verificationUri: String? = null,
     /** False when no browser could be launched, so the screen must not claim it opened one. */
     val browserOpened: Boolean = true,
+    /** Why the last sign-in failed, for "Copy sign-in details"; null when it has not. */
+    val failure: com.puretv.twitch.core.api.SignInOutcome.Failed? = null,
     val error: String? = null,
     val isLoggedIn: Boolean = false,
 )
@@ -1265,41 +1539,32 @@ class LoginViewModel(
 
     fun beginLogin() {
         if (_state.value.isAuthenticating) return
-        _state.update { it.copy(isAuthenticating = true, error = null, userCode = null, verificationUri = null) }
+        _state.update { it.copy(isAuthenticating = true, error = null, failure = null, userCode = null, verificationUri = null) }
 
         scope.launch {
-            val device = runCatching { DeviceAuth.requestDeviceCode(httpClient) }.getOrNull()
-            if (device == null) {
-                _state.update { it.copy(isAuthenticating = false, error = "Couldn't start sign-in — check your connection and try again.") }
-                return@launch
+            var signInScopes = TwitchConfig.SCOPES
+            val outcome = runDeviceSignIn(
+                onCode = { device ->
+                    // The bare activate page, as on phone and TV (see TwitchConfig.ACTIVATE_URL).
+                    // This used to append `?public_code=` to verification_uri, which already
+                    // carries a query string, so the pre-fill was malformed and the page often
+                    // failed to take the code. The screen copies the code for pasting instead.
+                    val opened = oauthManager.openInBrowser(TwitchConfig.ACTIVATE_URL)
+                    _state.update { it.copy(userCode = device.userCode, verificationUri = device.verificationUri, browserOpened = opened) }
+                },
+                // The full scope list, or only the base ones when Twitch refuses one of them; the polls name the same list.
+                requestCode = { requestCodeWithScopeFallback(request = { s -> DeviceAuth.requestDeviceCode(httpClient, scopes = s) }, onScopes = { signInScopes = it }) },
+                poll = { code -> DeviceAuth.pollOnce(httpClient, code, scopes = signInScopes) },
+            )
+            when (outcome) {
+                is SignInOutcome.Failed -> fail(outcome, outcome.viewerMessage())
+                is SignInOutcome.Signed -> onAuthenticated(outcome.token)
             }
-            // The bare activate page, as on phone and TV (see TwitchConfig.ACTIVATE_URL).
-            // This used to append `?public_code=` to verification_uri, which already
-            // carries a query string, so the pre-fill was malformed and the page often
-            // failed to take the code. The screen copies the code for pasting instead.
-            val opened = oauthManager.openInBrowser(TwitchConfig.ACTIVATE_URL)
-            _state.update { it.copy(userCode = device.userCode, verificationUri = device.verificationUri, browserOpened = opened) }
-            pollForToken(device)
         }
     }
 
-    private suspend fun pollForToken(device: DeviceCodeResponse) {
-        val deadline = System.currentTimeMillis() + device.expiresInSeconds * 1000
-        var intervalMs = device.intervalSeconds.coerceAtLeast(1) * 1000
-        while (System.currentTimeMillis() < deadline) {
-            kotlinx.coroutines.delay(intervalMs)
-            when (val result = runCatching { DeviceAuth.pollOnce(httpClient, device.deviceCode) }
-                .getOrDefault(DevicePollResult.Pending)) {
-                is DevicePollResult.Success -> { onAuthenticated(result.token); return }
-                is DevicePollResult.Pending -> {}
-                is DevicePollResult.SlowDown -> intervalMs += 5_000
-                is DevicePollResult.Expired -> {
-                    _state.update { it.copy(isAuthenticating = false, userCode = null, error = "Sign-in code expired — please try again.") }
-                    return
-                }
-            }
-        }
-        _state.update { it.copy(isAuthenticating = false, userCode = null, error = "Sign-in timed out — please try again.") }
+    private fun fail(outcome: SignInOutcome.Failed, message: String) {
+        _state.update { it.copy(isAuthenticating = false, userCode = null, verificationUri = null, error = message, failure = outcome) }
     }
 
     private suspend fun onAuthenticated(token: TokenResponse) {
@@ -1318,13 +1583,21 @@ class LoginViewModel(
         //     with userId=null fired the rail load against a null id (empty rail) and
         //     the later id-bearing save did NOT re-emit (StateFlow dedupes true==true),
         //     so the rail never populated on sign-in.
-        val me = runCatching { apiClient.getUsers().firstOrNull() }.getOrNull()
+        // Without a username the session would chat as an anonymous viewer, so a blip is
+        // retried, and a lookup that still fails ends the sign-in with the reason rather
+        // than saving a half-configured session.
+        val me = retryLookup { runCatching { apiClient.getUsers().firstOrNull() }.getOrNull() }
+        if (me == null) {
+            tokenHolder.update(null)
+            fail(SignInOutcome.Failed(SignInProblem.SERVER, twitchMessage = "account lookup failed"), tr(Str.SignInNoAccount))
+            return
+        }
         settingsStore.saveTokens(
             accessToken = token.accessToken,
             refreshToken = token.refreshToken,
             expiresAtEpochSeconds = expiresAt,
-            userId = me?.id,
-            login = me?.login,
+            userId = me.id,
+            login = me.login,
         )
         _state.update { it.copy(isAuthenticating = false, userCode = null, isLoggedIn = true) }
     }

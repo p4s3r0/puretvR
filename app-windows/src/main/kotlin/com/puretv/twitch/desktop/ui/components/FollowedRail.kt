@@ -32,11 +32,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.layout.ContentScale
 import com.puretv.twitch.core.follows.FollowRow
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.desktop.ui.FollowedRailState
 import com.puretv.twitch.desktop.ui.theme.PureTvMotion
 import com.puretv.twitch.desktop.ui.theme.PureTvTheme
@@ -44,7 +46,8 @@ import com.puretv.twitch.desktop.ui.theme.PureTvType
 
 /**
  * The followed "Live now" rail rendered inside NavigationRail, expanded state only.
- * [onOpenChannel] opens a channel page (same target as Following's card grid).
+ * [onOpenChannel] opens a channel page and [onOpenStream] a live channel's stream: a
+ * live row plays, as on Twitch, and an offline one shows the channel.
  * [onSignIn] switches the shell to the Account tab.
  *
  * The parent already supplies the section's top padding and paints the
@@ -61,6 +64,7 @@ fun FollowedRail(
     onOpenChannel: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenStream: (String) -> Unit = onOpenChannel,
     alertLogins: Set<String> = emptySet(),
     onToggleAlerts: ((String) -> Unit)? = null,
 ) {
@@ -68,27 +72,27 @@ fun FollowedRail(
     fun RailEntry(row: FollowRow) {
         val alerts = row.login.lowercase() in alertLogins
         if (onToggleAlerts == null) {
-            FollowRowItem(row, alerts, onClick = { onOpenChannel(row.login) })
+            FollowRowItem(row, alerts, onClick = { if (row.isLive) onOpenStream(row.login) else onOpenChannel(row.login) })
             return
         }
         ContextMenuArea(
             items = {
-                listOf(ContextMenuItem(if (alerts) "Turn off go-live alerts" else "Tell me when they go live") { onToggleAlerts(row.login) })
+                listOf(ContextMenuItem(tr(if (alerts) Str.AlertsTurnOff else Str.AlertsTurnOn)) { onToggleAlerts(row.login) })
             },
         ) {
-            FollowRowItem(row, alerts, onClick = { onOpenChannel(row.login) })
+            FollowRowItem(row, alerts, onClick = { if (row.isLive) onOpenStream(row.login) else onOpenChannel(row.login) })
         }
     }
     val c = PureTvTheme.colors
     Column(modifier = modifier.fillMaxWidth()) {
         if (!state.isLoggedIn) {
-            Text("Live now".uppercase(), style = PureTvType.kicker, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 15.dp))
+            Text(tr(Str.LiveNow).uppercase(), style = PureTvType.kicker, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 26.dp))
             Spacer(Modifier.height(10.dp))
             SignInPrompt(onSignIn)
             return@Column
         }
 
-        Text("Live now".uppercase(), style = PureTvType.kicker, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 15.dp))
+        Text(tr(Str.LiveNow).uppercase(), style = PureTvType.kicker, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 26.dp))
         Spacer(Modifier.height(10.dp))
 
         // Explicit loading bar while the first load (cold start OR just-signed-in) is in flight.
@@ -127,7 +131,7 @@ fun FollowedRail(
                 }
                 state.errored && noData -> item(key = "error") {
                     Text(
-                        "Couldn't load follows",
+                        tr(Str.FollowsLoadFailed),
                         color = c.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier
@@ -137,7 +141,7 @@ fun FollowedRail(
                 }
                 state.live.isEmpty() -> item(key = "none_live") {
                     Text(
-                        "No followed channels live",
+                        tr(Str.NoFollowedLive),
                         color = c.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier
@@ -167,7 +171,7 @@ private fun SignInPrompt(onSignIn: () -> Unit) {
     val hovered by interaction.collectIsHoveredAsState()
     val ink by animateColorAsState(if (hovered) c.onPrimaryContainer else c.primary, PureTvMotion.effectsFast(), label = "signInInk")
     Text(
-        "Sign in to see who's live",
+        tr(Str.SignInToSeeLive),
         style = MaterialTheme.typography.bodyMedium,
         color = ink,
         modifier = Modifier
@@ -249,7 +253,7 @@ private fun FollowRowItem(row: FollowRow, alerts: Boolean, onClick: () -> Unit) 
             }
         }
         if (alerts) {
-            Icon(ExpressiveIcons.NotifyOn, contentDescription = "Go-live alerts on", tint = c.primary, modifier = Modifier.size(14.dp))
+            Icon(ExpressiveIcons.NotifyOn, contentDescription = tr(Str.AlertsOnDesc), tint = c.primary, modifier = Modifier.size(14.dp))
         }
 
         if (row.isLive) {
@@ -286,7 +290,8 @@ private fun OfflineToggleRow(expanded: Boolean, count: Int, onClick: () -> Unit)
             tint = c.onSurfaceVariant,
             modifier = Modifier.size(22.dp),
         )
-        Text("Offline ($count)", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+        Text(tr(Str.OfflineCount, "count" to count), style
+ = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
     }
 }
 

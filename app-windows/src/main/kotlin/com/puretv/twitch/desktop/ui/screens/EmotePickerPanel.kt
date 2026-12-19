@@ -17,8 +17,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.ui.focus.onFocusChanged
+import com.puretv.twitch.desktop.ui.chat.ShiftBackspaceTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,11 +27,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.puretv.twitch.core.emotes.EmoteSource
 import com.puretv.twitch.core.emotes.PickableEmote
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.desktop.ui.components.EmoteGlyph
 import com.puretv.twitch.desktop.ui.components.ExpressiveButtonStyle
 import com.puretv.twitch.desktop.ui.components.ExpressiveDivider
@@ -42,14 +45,14 @@ import com.puretv.twitch.desktop.ui.components.expressiveClickable
 import com.puretv.twitch.desktop.ui.components.expressiveSurface
 import com.puretv.twitch.desktop.ui.theme.PureTvMotion
 import com.puretv.twitch.desktop.ui.theme.PureTvTheme
-import com.puretv.twitch.desktop.ui.theme.fadeInOnEnter
 import com.puretv.twitch.desktop.ui.theme.PureTvType
+import com.puretv.twitch.desktop.ui.theme.fadeInOnEnter
 
 /** The section label shown above each provider's tiles, in encounter order. */
 private fun EmoteSource.categoryLabel(): String = when (this) {
-    EmoteSource.TWITCH_CHANNEL -> "Channel"
-    EmoteSource.TWITCH_USER -> "Your emotes"
-    EmoteSource.TWITCH_GLOBAL -> "Global"
+    EmoteSource.TWITCH_CHANNEL -> tr(Str.EmoteChannel)
+    EmoteSource.TWITCH_USER -> tr(Str.EmoteYours)
+    EmoteSource.TWITCH_GLOBAL -> tr(Str.EmoteGlobal)
     EmoteSource.BTTV -> "BetterTTV"
     EmoteSource.FFZ -> "FrankerFaceZ"
     EmoteSource.SEVENTV -> "7TV"
@@ -68,10 +71,15 @@ fun EmotePickerPanel(
     onDismiss: () -> Unit,
     // True while the search field has focus, so the player hotkeys stand down while typing.
     onSearchFocusChanged: (Boolean) -> Unit = {},
+    /** Says which providers are not loading ([com.puretv.twitch.core.emotes.emoteHealthNotice]), or null. */
+    notice: String? = null,
+    /** Fetches every provider's emotes again; no button when null. */
+    onRefresh: (() -> Unit)? = null,
 ) {
     val c = PureTvTheme.colors
     val shapes = PureTvTheme.shapes
     var query by remember { mutableStateOf("") }
+    var lockedNote by remember { mutableStateOf<String?>(null) }
     // A closed picker takes its focus with it without a final focus event.
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onSearchFocusChanged(false) } }
     val filtered = remember(query, emotes) {
@@ -113,12 +121,11 @@ fun EmotePickerPanel(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 if (query.isEmpty()) {
-                    Text("Search emotes", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    Text(tr(Str.SearchEmotes), color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 }
-                BasicTextField(
+                ShiftBackspaceTextField(
                     value = query,
                     onValueChange = { query = it },
-                    singleLine = true,
                     textStyle = TextStyle(color = c.onSurface, fontSize = MaterialTheme.typography.bodyMedium.fontSize),
                     cursorBrush = SolidColor(c.primary),
                     modifier = Modifier
@@ -126,13 +133,33 @@ fun EmotePickerPanel(
                         .onFocusChanged { onSearchFocusChanged(it.isFocused) },
                 )
             }
+            if (onRefresh != null) {
+                ExpressiveIconButton(
+                    icon = ExpressiveIcons.Refresh,
+                    contentDescription = tr(Str.RefreshEmotes),
+                    onClick = onRefresh,
+                    style = ExpressiveButtonStyle.Text,
+                    boxSize = 32.dp,
+                    iconSize = 16.dp,
+                )
+            }
             ExpressiveIconButton(
                 icon = ExpressiveIcons.Close,
-                contentDescription = "Close emote picker",
+                contentDescription = tr(Str.CloseEmotePicker),
                 onClick = onDismiss,
                 style = ExpressiveButtonStyle.Text,
                 boxSize = 32.dp,
                 iconSize = 16.dp,
+            )
+        }
+        // A provider that is down is said so, instead of leaving its section missing.
+        val shownNotice = lockedNote ?: notice
+        if (shownNotice != null) {
+            Text(
+                shownNotice,
+                color = c.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = 14.dp).padding(bottom = 8.dp),
             )
         }
         ExpressiveDivider()
@@ -141,7 +168,7 @@ fun EmotePickerPanel(
         // sits in the chat column of a playing stream, so its height changes in one step).
         if (filtered.isEmpty()) {
             Text(
-                "No emotes",
+                tr(Str.NoEmotes),
                 color = c.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.fadeInOnEnter(PureTvMotion.Fast + 60).padding(horizontal = 12.dp, vertical = 18.dp),
@@ -167,7 +194,14 @@ fun EmotePickerPanel(
                         )
                     }
                     items(group, key = { it.source.name + ":" + it.code }) { emote ->
-                        EmoteTile(emote, onPick)
+                        EmoteTile(emote) { picked ->
+                            if (picked.locked) {
+                                lockedNote = tr(Str.EmoteLocked, "emote" to picked.code)
+                            } else {
+                                lockedNote = null
+                                onPick(picked)
+                            }
+                        }
                     }
                 }
             }
@@ -183,6 +217,7 @@ private fun EmoteTile(emote: PickableEmote, onPick: (PickableEmote) -> Unit) {
     Box(
         modifier = Modifier
             .size(34.dp)
+            .alpha(if (emote.locked) 0.35f else 1f)
             .expressiveClickable(
                 interaction = interaction,
                 onClick = { onPick(emote) },
@@ -193,6 +228,6 @@ private fun EmoteTile(emote: PickableEmote, onPick: (PickableEmote) -> Unit) {
             ),
         contentAlignment = Alignment.Center,
     ) {
-        EmoteGlyph(emote.imageUrl, emote.code, emote.animated, 28.dp, naturalAspect = false)
+        EmoteGlyph(emote.imageUrl, emote.code, emote.animated, 28.dp, naturalAspect = false, staticUrl = emote.staticUrl, stillWhileLoading = true)
     }
 }

@@ -103,6 +103,7 @@ class PopoutLayoutTest {
             val store = PopoutBoundsStore(file)
             store.remember("Shroud", MiniRect(-1500, 20, 960, 588))
             store.flush()
+            store.awaitWrites()
             assertEquals(MiniRect(-1500, 20, 960, 588), PopoutBoundsStore(file).recall("shroud"))
             file.writeText("bad line\nx 1 2 3\nabsurd 999999999 0 10 10\nok 1 2 300 200")
             val read = PopoutBoundsStore(file)
@@ -269,6 +270,8 @@ class PopoutShortcutsTest {
         assertEquals(PopoutShortcutAction.VolumeDown, action(KeyEvent.VK_DOWN))
         assertEquals(PopoutShortcutAction.ToggleMute, action(KeyEvent.VK_M))
         assertEquals(PopoutShortcutAction.ToggleFullscreen, action(KeyEvent.VK_F))
+        assertEquals(PopoutShortcutAction.ToggleFullscreen, action(KeyEvent.VK_F11))
+        assertNull(action(KeyEvent.VK_F11, repeat = true))
         assertEquals(PopoutShortcutAction.Dock, action(KeyEvent.VK_D))
         assertEquals(PopoutShortcutAction.CloseTile, action(KeyEvent.VK_W, ctrl = true))
     }

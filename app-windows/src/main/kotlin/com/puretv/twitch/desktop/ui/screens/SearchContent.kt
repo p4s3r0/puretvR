@@ -3,6 +3,7 @@ package com.puretv.twitch.desktop.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -30,11 +31,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.puretv.twitch.desktop.ui.chat.ShiftBackspaceTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -52,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.puretv.twitch.core.api.ChannelSearchResult
 import com.puretv.twitch.desktop.platform.ShortcutKey
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.desktop.ui.SearchViewModel
 import com.puretv.twitch.desktop.ui.components.Avatar
 import com.puretv.twitch.desktop.ui.components.EditorialEmptyState
@@ -60,14 +66,17 @@ import com.puretv.twitch.desktop.ui.components.ExpressiveIcons
 import com.puretv.twitch.desktop.ui.components.LivePill
 import com.puretv.twitch.desktop.ui.components.handCursor
 import com.puretv.twitch.desktop.ui.components.channelWindowMenu
+import com.puretv.twitch.desktop.ui.rememberDesktopViewModel
 import com.puretv.twitch.desktop.ui.theme.PureTvMotion
 import com.puretv.twitch.desktop.ui.theme.PureTvTheme
 import com.puretv.twitch.desktop.ui.theme.PureTvType
+import org.koin.core.Koin
 
 @Composable
 fun SearchContent(
     viewModel: SearchViewModel,
     onOpenChannel: (String) -> Unit,
+    onOpenStream: (String) -> Unit,
     onOpenCategory: (gameId: String, gameName: String) -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
@@ -96,10 +105,10 @@ fun SearchContent(
         when (shownMode) {
             SearchMode.Error -> {
                 EditorialEmptyState(
-                    kicker = "Search",
-                    title = "Search failed",
+                    kicker = tr(Str.NavSearch),
+                    title = tr(Str.SearchFailed),
                     message = state.error.orEmpty(),
-                    actionLabel = "Retry",
+                    actionLabel = tr(Str.Retry),
                     onAction = { viewModel.retry() },
                     modifier = Modifier.padding(top = 24.dp),
                 )
@@ -116,18 +125,18 @@ fun SearchContent(
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(18.dp),
                     )
-                    Text("Searching...", style = PureTvType.data, color = c.onSurfaceVariant)
+                    Text(tr(Str.Searching), style = PureTvType.data, color = c.onSurfaceVariant)
                 }
             }
 
             SearchMode.Empty -> {
                 EditorialEmptyState(
-                    kicker = "Search",
-                    title = if (state.query.length >= 2) "No matches" else "Find a channel",
+                    kicker = tr(Str.NavSearch),
+                    title = tr(if (state.query.length >= 2) Str.NoMatches else Str.FindAChannel),
                     message = if (state.query.length >= 2) {
-                        "No channels or categories match \"${state.query}\"."
+                        tr(Str.SearchNoMatch, "query" to state.query)
                     } else {
-                        "Search for streamers and categories."
+                        tr(Str.SearchHint)
                     },
                     modifier = Modifier.padding(top = 24.dp),
                 )
@@ -137,7 +146,7 @@ fun SearchContent(
                 // Categories first (issue #41: search used to find channels only), as a
                 // row of posters that open the category's live streams.
                 if (state.categories.isNotEmpty()) {
-                    SectionLabel("Categories", Modifier.padding(top = 24.dp, bottom = 12.dp))
+                    SectionLabel(tr(Str.Categories), Modifier.padding(top = 24.dp, bottom = 12.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         items(state.categories, key = { it.id }) { game ->
                             GameTile(
@@ -154,7 +163,7 @@ fun SearchContent(
                     }
                 }
                 if (state.results.isNotEmpty()) {
-                    SectionLabel("Channels", Modifier.padding(top = 24.dp, bottom = 12.dp))
+                    SectionLabel(tr(Str.Channels), Modifier.padding(top = 24.dp, bottom = 12.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -167,7 +176,7 @@ fun SearchContent(
                             items(state.results, key = { it.id }) { result ->
                                 SearchResultRow(
                                     result = result,
-                                    onClick = { onOpenChannel(result.broadcaster_login) },
+                                    onClick = { if (result.is_live) onOpenStream(result.broadcaster_login) else onOpenChannel(result.broadcaster_login) },
                                     modifier = Modifier.animateItem(PureTvMotion.itemFadeIn(), PureTvMotion.itemPlacement(), PureTvMotion.itemFadeOut()),
                                 )
                             }
@@ -228,16 +237,15 @@ internal fun SearchField(
         Box(modifier = Modifier.weight(1f)) {
             if (query.isEmpty()) {
                 Text(
-                    "Search streams and categories",
-                    style = MaterialTheme.typography.bodyMedium,
+                    tr(Str.SearchPlaceholder),
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
                     color = c.onSurfaceVariant,
                     maxLines = 1,
                 )
             }
-            BasicTextField(
+            ShiftBackspaceTextField(
                 value = query,
                 onValueChange = onQueryChange,
-                singleLine = true,
                 interactionSource = interaction,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onSurface),
                 cursorBrush = SolidColor(c.primary),
@@ -265,7 +273,7 @@ internal fun SearchField(
         ) {
             ExpressiveIconButton(
                 icon = ExpressiveIcons.Close,
-                contentDescription = "Clear search",
+                contentDescription = tr(Str.ClearSearch),
                 onClick = { onQueryChange("") },
                 boxSize = 24.dp,
                 iconSize = 14.dp,
@@ -316,7 +324,7 @@ private fun SearchResultRow(result: ChannelSearchResult, onClick: () -> Unit, mo
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                if (result.is_live) result.game_name.ifBlank { result.title.ifBlank { "Live" } } else "Offline",
+                if (result.is_live) result.game_name.ifBlank { result.title.ifBlank { tr(Str.FilterLive) } } else tr(Str.Offline),
                 style = MaterialTheme.typography.bodyMedium,
                 color = c.onSurfaceVariant,
                 maxLines = 1,

@@ -47,7 +47,11 @@ class ManifestRewriter {
      * return-to-content discontinuity is dropped. Worst case is a brief stall —
      * never a played ad.
      */
-    fun filter(rawPlaylist: String, assumeStartInAdBreak: Boolean = false): FilteredPlaylist {
+    fun filter(rawPlaylist: String, assumeStartInAdBreak: Boolean = false): FilteredPlaylist =
+        filter(rawPlaylist, assumeStartInAdBreak, removedIndexes = null)
+
+    /** [filter], also recording which segments (by position in [rawPlaylist]) it removed. */
+    internal fun filter(rawPlaylist: String, assumeStartInAdBreak: Boolean, removedIndexes: MutableSet<Int>?): FilteredPlaylist {
         val lines = rawPlaylist.lines()
         val cleaned = ArrayList<String>(lines.size)
         data class RetainedSegment(val rawIndex: Int, val rawLineIndex: Int, val cleanedLineIndex: Int)
@@ -94,7 +98,7 @@ class ManifestRewriter {
                     // content discontinuity.
                     cleaned += line
                 }
-                line.startsWith("#EXT-X-DATERANGE") && line.contains(AdMarkers.SIGNIFIER, ignoreCase = true) -> {
+                AdMarkers.isAdDateRange(line) -> {
                     // Match the SAME canonical `stitched` signifier the detector
                     // (AdMarkers) uses, not the narrower `stitched-ad` literal: if
                     // Twitch ever reformats the CLASS (it has before), the normal
@@ -161,6 +165,7 @@ class ManifestRewriter {
                     // Ad segment URI.
                     adSegmentsThisPod++
                     removedSegments++
+                    removedIndexes?.add(rawSegmentIndex)
                     lastRemovedSegmentIndex = rawSegmentIndex
                     consumedAdSeconds += pendingSegmentSeconds
                     pendingSegmentSeconds = DEFAULT_AD_SEGMENT_SECONDS
@@ -193,7 +198,76 @@ class ManifestRewriter {
         )
     }
 
+    /**
+     * Removes exactly the segments [isAd] names (by position in [rawPlaylist]),
+     * with their tags, and every ad marker. Used when the segments' own titles
+     * disagree with what the marker pass in [filter] worked out: a pod whose
+     * DATERANGE has scrolled out, or that never had one, is still titled as an
+     * ad. Splices get one discontinuity each and the live sequence is repaired
+     * as in [filter].
+     */
+    internal fun stripSegments(rawPlaylist: String, isAd: List<Boolean>): FilteredPlaylist {
+        val lines = rawPlaylist.lines()
+        val cleaned = ArrayList<String>(lines.size)
+        val retained = ArrayList<SegmentLocation>()
+        // Tags since the last URI belong to the next segment, and go or stay with it.
+        val pending = ArrayList<String>()
+        var segmentIndex = -1
+        var lastRemoved = -1
+        var removed = 0
+        var spliceDue = false
+        var sawMarkers = false
+        // An ad marker since the last segment kept: what follows belongs to the ad, until a
+        // segment kept again (whose own tags, a fresh init segment included, then come along).
+        var adOpened = false
+        for ((lineIndex, line) in lines.withIndex()) {
+            val trimmed = line.trim()
+            when {
+                isStructuralHeaderTag(line) -> cleaned += line
+                isAdMarker(trimmed) -> { sawMarkers = true; adOpened = true }
+                trimmed.isEmpty() -> Unit
+                trimmed.startsWith("#") -> pending += line
+                else -> {
+                    segmentIndex++
+                    if (isAd.getOrElse(segmentIndex) { false }) {
+                        removed++
+                        lastRemoved = segmentIndex
+                        spliceDue = true
+                    } else {
+                        val discontinuity = pending.any { it.trim() == DISCONTINUITY }
+                        if ((spliceDue || discontinuity) && cleaned.lastOrNull() != DISCONTINUITY) cleaned += DISCONTINUITY
+                        spliceDue = false
+                        pending.filterTo(cleaned) { it.trim() != DISCONTINUITY }
+                        cleaned += line
+                        retained += SegmentLocation(segmentIndex, lineIndex, cleaned.lastIndex)
+                        adOpened = false
+                    }
+                    pending.clear()
+                }
+            }
+        }
+        // Whatever follows the last segment (prefetch hints, an end tag).
+        // An ad that opens after it brings its own init segment (#EXT-X-MAP on fMP4 streams):
+        // that is the ad's, and stays out with the ad.
+        pending.filterTo(cleaned) { it.trim() != DISCONTINUITY && !(adOpened && it.trim().startsWith(MAP)) }
+        val repaired = repairLiveSequenceAfterRemoval(lines, cleaned, lastRemoved, retained)
+        return FilteredPlaylist(
+            content = repaired.joinToString("\n"),
+            adSegmentsRemoved = removed,
+            containedAds = sawMarkers || removed > 0,
+        )
+    }
+
     private companion object {
+        const val DISCONTINUITY = "#EXT-X-DISCONTINUITY"
+        const val MAP = "#EXT-X-MAP"
+
+        /** Ad-insertion markers: dropped wherever they are, since the segments decide. */
+        fun isAdMarker(line: String): Boolean =
+            AdMarkers.isAdDateRange(line) ||
+                line.startsWith("#EXT-X-CUE-OUT") ||
+                line.startsWith("#EXT-X-CUE-IN")
+
         // Twitch stitches ad segments at exactly 2.0s; used only as the fallback
         // when an #EXTINF duration can't be parsed.
         const val DEFAULT_AD_SEGMENT_SECONDS = 2.0
@@ -258,6 +332,27 @@ class ManifestRewriter {
 
             val headers = cleaned.filter(::isStructuralHeaderTag).toMutableList()
             replaceNumericHeader(headers, "#EXT-X-MEDIA-SEQUENCE:", mediaSequence + firstPostAd.rawIndex)
+            // Twitch's own position headers describe the first listed segment too.
+            // Left as they were, they pointed at a segment that is gone, and the
+            // timeline normalizer (which trusts them over MEDIA-SEQUENCE) numbered
+            // the first post-ad segment as an already-played one.
+            val liveSequenceIndex = headers.indexOfFirst { it.startsWith(TWITCH_LIVE_SEQUENCE) }
+            if (liveSequenceIndex >= 0) {
+                headers[liveSequenceIndex].substringAfter(':').trim().toLongOrNull()?.let {
+                    headers[liveSequenceIndex] = "$TWITCH_LIVE_SEQUENCE${it + firstPostAd.rawIndex}"
+                }
+            }
+            val elapsedIndex = headers.indexOfFirst { it.startsWith(TWITCH_ELAPSED) }
+            if (elapsedIndex >= 0) {
+                headers[elapsedIndex].substringAfter(':').trim().toDoubleOrNull()?.let {
+                    // One 2 s slot per skipped segment, the unit the normalizer counts
+                    // in: a pod's short last segment still stands for a whole slot of
+                    // the broadcast, and summing #EXTINF durations numbered the next
+                    // content segment one too low.
+                    val skipped = TWITCH_SEGMENT_SECONDS * firstPostAd.rawIndex
+                    headers[elapsedIndex] = TWITCH_ELAPSED + formatSeconds(it + skipped)
+                }
+            }
             if (discontinuitiesBefore > 0 || headers.any { it.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE:") }) {
                 replaceNumericHeader(
                     headers,
@@ -266,6 +361,18 @@ class ManifestRewriter {
                 )
             }
             return headers + suffix
+        }
+
+        const val TWITCH_LIVE_SEQUENCE = "#EXT-X-TWITCH-LIVE-SEQUENCE:"
+        const val TWITCH_ELAPSED = "#EXT-X-TWITCH-ELAPSED-SECS:"
+
+        /** Twitch's live segment clock, as [HlsTimelineNormalizer] reads elapsed seconds. */
+        const val TWITCH_SEGMENT_SECONDS = 2.0
+
+        /** Three decimals, as Twitch writes them. */
+        fun formatSeconds(value: Double): String {
+            val millis = kotlin.math.round(value * 1000).toLong()
+            return "${millis / 1000}.${(millis % 1000).toString().padStart(3, '0')}"
         }
 
         fun replaceNumericHeader(lines: MutableList<String>, prefix: String, value: Long) {

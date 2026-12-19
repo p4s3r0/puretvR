@@ -8,6 +8,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -16,8 +17,10 @@ import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.puretv.twitch.core.adblock.AdBlockEngine
 import com.puretv.twitch.core.audio.AudioLevelling
+import com.puretv.twitch.core.vod.VodSpeed
 import com.puretv.twitch.core.adblock.AdMarkers
 import okhttp3.Protocol
 import io.ktor.client.HttpClient
@@ -86,6 +89,8 @@ class TwitchPlayer(
      */
     private val plainHttpClient = okHttpClient.newBuilder().apply { interceptors().clear() }.build()
     private val vodSourceFactory by lazy { HlsMediaSource.Factory(OkHttpDataSource.Factory(plainHttpClient)) }
+    // Clips are single mp4 files, not HLS: the same plain client, read progressively.
+    private val clipSourceFactory by lazy { ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(plainHttpClient)) }
 
     /**
      * True while a VOD is loaded. A VOD has a fixed timeline, so the live-only
@@ -104,6 +109,8 @@ class TwitchPlayer(
         val onFirstFrame: () -> Unit,
         val onGaveUp: (PlaybackException) -> Unit,
         val quality: () -> StreamQuality?,
+        /** The network came back; with true, the stream had failed and wants a fresh session. */
+        val onNetworkBack: (newSession: Boolean) -> Unit = {},
     )
 
     // Stream tickets and VOD owners share one claim, so a stream stacked on a VOD
@@ -120,6 +127,7 @@ class TwitchPlayer(
         stop()
         onFirstFrame = null
         onGaveUp = null
+        onNetworkBack = null
         return true
     }
 
@@ -142,7 +150,22 @@ class TwitchPlayer(
     private var _exoPlayer: ExoPlayer? = null
 
     val exoPlayer: ExoPlayer
-        get() = _exoPlayer ?: buildPlayer().also { _exoPlayer = it }
+        get() = _exoPlayer ?: buildPlayer().also {
+            _exoPlayer = it
+            networkWatcher.start()
+        }
+
+    /** Whether the player has been built (see [prewarm]). */
+    val isBuilt: Boolean get() = _exoPlayer != null
+
+    /**
+     * Builds the player ahead of the first stream, from an idle moment on Home:
+     * otherwise its construction (renderers, track selector, audio sink) lands on the
+     * main thread during the stream screen's entry animation.
+     */
+    fun prewarm() {
+        exoPlayer
+    }
 
     /** Whether a player exists and is playing. Unlike [exoPlayer], never builds one. */
     val isPlayingIfBuilt: Boolean
@@ -165,6 +188,20 @@ class TwitchPlayer(
         audioLevelling = level
         audioNormalizer?.level = level
     }
+
+    /** Follows the player's audio session so the volume boost sits on the right one. */
+    private fun ExoPlayer.followAudioSessionForBoost() {
+        volumeBoost.attach(audioSessionId)
+        addListener(object : androidx.media3.common.Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) = volumeBoost.attach(audioSessionId)
+        })
+    }
+
+    // "Volume boost": a LoudnessEnhancer on the player's audio session, kept across rebuilds.
+    private val volumeBoost = VolumeBoost()
+
+    /** Sets the volume boost in percent (100 = none), live. Never builds the player. */
+    fun setVolumeBoost(percent: Int) = volumeBoost.setPercent(percent)
 
     private fun buildPlayer(): ExoPlayer = ExoPlayer.Builder(
         context,
@@ -195,11 +232,9 @@ class TwitchPlayer(
             /* handleAudioFocus = */ true,
         )
         .setHandleAudioBecomingNoisy(true)
-        // Background play (issue #27) keeps streaming with the screen off. A
-        // foreground service alone holds no wake or Wi-Fi lock, so without this
-        // the CPU or radio dozes and the stream stalls a few minutes in. ExoPlayer
-        // only holds the locks while actually playing.
-        .setWakeMode(C.WAKE_MODE_NETWORK)
+        // No wake or Wi-Fi locks while the app is on screen, which keeps itself
+        // awake; background play turns them on (see setBackgroundWakeLocks).
+        .setWakeMode(if (backgroundWakeLocks) C.WAKE_MODE_NETWORK else C.WAKE_MODE_NONE)
         .setLoadControl(
             DefaultLoadControl.Builder()
                 // Deeper buffer than the old (2s/15s/0.5s/1s) thresholds: mobile
@@ -218,7 +253,7 @@ class TwitchPlayer(
                 .build(),
         )
         .build()
-        .apply { addListener(recoveryListener) }
+        .apply { addListener(recoveryListener); followAudioSessionForBoost() }
 
     /**
      * Bounded retry counter for transient HLS errors (see [recoveryListener]).
@@ -235,6 +270,55 @@ class TwitchPlayer(
      * so playback never just stays black.
      */
     @Volatile var onGaveUp: ((PlaybackException) -> Unit)? = null
+
+    /** Set from the playing stream's ticket: the network came back (see [onNetworkReturn]). */
+    @Volatile var onNetworkBack: ((newSession: Boolean) -> Unit)? = null
+
+    private val networkWatcher = NetworkReturnWatcher(context, ::onNetworkReturn)
+
+    /**
+     * The network came back or changed. A stream that failed meanwhile starts again
+     * rather than sitting on its error (a live one through its screen, for a fresh
+     * session, since its signed URL may have expired), and the screen is told so chat
+     * can redial too. A healthy player is left to ExoPlayer.
+     */
+    private fun onNetworkReturn(firstReport: Boolean) {
+        val player = _exoPlayer ?: return
+        val action = networkBackAction(
+            firstReport = firstReport,
+            hasMedia = player.mediaItemCount > 0,
+            failed = player.playerError != null,
+            isVod = isVod,
+        )
+        val callback = onNetworkBack
+        if (action.player != PlayerOnNetworkBack.NOTHING) {
+            mainHandler.removeCallbacks(retryRunnable)
+            errorRetries = 0
+            // Prepare even when the screen will also ask for a fresh live session: a
+            // stopped screen (background play, screen off) cannot apply one until it is
+            // shown again, and the network often reports itself before DNS works.
+            // Preparing restarts the retry chain, so the player recovers by itself; a
+            // fresh session, once the screen applies it, replaces the media item.
+            player.prepare()
+        }
+        if (action.player == PlayerOnNetworkBack.NEW_SESSION || action.redialChat) {
+            callback?.invoke(action.player == PlayerOnNetworkBack.NEW_SESSION)
+        }
+    }
+
+    /**
+     * Background play keeps streaming with the screen off (issue #27). A foreground
+     * service alone holds no wake or Wi-Fi lock, so without them the CPU or radio
+     * dozes and the stream stalls a few minutes in. On screen they only cost
+     * battery, so they are held while the app is in the background, and ExoPlayer
+     * holds them only while actually playing.
+     */
+    @Volatile private var backgroundWakeLocks = false
+
+    fun setBackgroundWakeLocks(enabled: Boolean) {
+        backgroundWakeLocks = enabled
+        _exoPlayer?.setWakeMode(if (enabled) C.WAKE_MODE_NETWORK else C.WAKE_MODE_NONE)
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val retryRunnable = Runnable { _exoPlayer?.prepare() }
@@ -308,6 +392,7 @@ class TwitchPlayer(
         if (ticket != null) {
             onFirstFrame = ticket.onFirstFrame
             onGaveUp = ticket.onGaveUp
+            onNetworkBack = ticket.onNetworkBack
             // The shared player carries the last stream's quality and audio-only flags;
             // a stream taking it back from another one restores its own.
             if (ownership.claim(ticket)) ticket.quality()?.let(::setQuality)
@@ -317,6 +402,9 @@ class TwitchPlayer(
         isVod = false
         this.lowLatency = lowLatency
         with(exoPlayer) {
+            // A VOD may have left a custom speed behind; live runs at 1x and lets the
+            // live speed control make its own small adjustments for latency.
+            setPlaybackParameters(PlaybackParameters.DEFAULT)
             setMediaItem(
                 MediaItem.Builder()
                     .setUri(url)
@@ -340,8 +428,13 @@ class TwitchPlayer(
         metadata: MediaMetadata = MediaMetadata.EMPTY,
         startPositionMs: Long = 0L,
         owner: Any? = null,
+        speed: Float = VodSpeed.NORMAL,
+        // A clip's mp4 rather than a VOD's HLS; everything else (seeking, speed, ownership) is the same.
+        progressive: Boolean = false,
     ) {
         owner?.let(ownership::claim)
+        // A failed VOD is prepared again by the player itself; the stream screen below is not told.
+        onNetworkBack = null
         errorRetries = 0
         mainHandler.removeCallbacks(retryRunnable)
         mainHandler.removeCallbacks(latencySample)
@@ -349,11 +442,28 @@ class TwitchPlayer(
         lowLatency = false
         val item = MediaItem.Builder().setUri(url).setMediaMetadata(metadata).build()
         with(exoPlayer) {
-            setMediaSource(vodSourceFactory.createMediaSource(item), startPositionMs.coerceAtLeast(0L))
+            // Media3 keeps the pitch at any speed (its audio processor stretches time).
+            setPlaybackSpeed(VodSpeed.coerce(speed))
+            setMediaSource((if (progressive) clipSourceFactory else vodSourceFactory).createMediaSource(item), startPositionMs.coerceAtLeast(0L))
             prepare()
             play()
         }
     }
+
+    /** Changes the playing VOD's speed. Ignored while a live stream has the player. */
+    fun setVodSpeed(speed: Float) {
+        if (isVod) exoPlayer.setPlaybackSpeed(VodSpeed.coerce(speed))
+    }
+
+    /** True while [ticket]'s live stream is the one the player plays. */
+    fun ownsStream(ticket: PlayTicket): Boolean = !isVod && ownership.isOwner(ticket)
+
+    /**
+     * How far behind the live edge playback is, from the player's own reading of the
+     * stream's clock, or the latency target when it has none yet. For watch history.
+     */
+    fun behindLiveMs(): Long =
+        exoPlayer.currentLiveOffset.takeIf { it != C.TIME_UNSET && it >= 0 } ?: LiveLatency.EXO_TARGET_OFFSET_MS
 
     /** True while [owner] (a VOD view model) is the one the player plays for. */
     fun ownsVod(owner: Any): Boolean = ownership.isOwner(owner)
@@ -392,14 +502,31 @@ class TwitchPlayer(
             .setForceHighestSupportedBitrate(quality == StreamQuality.SOURCE)
         pickedSource = quality == StreamQuality.SOURCE
         when (quality) {
-            StreamQuality.SOURCE, StreamQuality.AUTO, StreamQuality.AUDIO_ONLY -> builder.clearVideoSizeConstraints()
+            StreamQuality.SOURCE, StreamQuality.AUDIO_ONLY -> builder.clearVideoSizeConstraints()
+            StreamQuality.AUTO -> autoQualityCap(powerSave)
+                ?.let { (w, h) -> builder.setMaxVideoSize(w, h) }
+                ?: builder.clearVideoSizeConstraints()
             StreamQuality.P1080P60 -> builder.setMaxVideoSize(1920, 1080)
             StreamQuality.P720P60 -> builder.setMaxVideoSize(1280, 720)
             StreamQuality.P480P -> builder.setMaxVideoSize(854, 480)
             StreamQuality.P360P -> builder.setMaxVideoSize(640, 360)
         }
+        lastQuality = quality
         exoPlayer.trackSelectionParameters = builder.build()
         updateAudioOnly { pickedAudioOnly = quality == StreamQuality.AUDIO_ONLY }
+    }
+
+    private var lastQuality = StreamQuality.AUTO
+    private var powerSave = false
+
+    /**
+     * Battery saver on or off (see [PowerSaveMode]). Auto quality stops at 720p while it
+     * is on, applied at once to a stream on Auto. Never builds the player.
+     */
+    fun setPowerSave(on: Boolean) {
+        if (on == powerSave) return
+        powerSave = on
+        if (_exoPlayer != null && lastQuality == StreamQuality.AUTO) setQuality(StreamQuality.AUTO)
     }
 
     /**
@@ -474,8 +601,10 @@ class TwitchPlayer(
      * never touches a released player.
      */
     fun release() {
+        networkWatcher.stop()
         mainHandler.removeCallbacks(retryRunnable)
         mainHandler.removeCallbacks(latencySample)
+        volumeBoost.release()
         _exoPlayer?.release()
         _exoPlayer = null
         errorRetries = 0

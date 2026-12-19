@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.Volatile
 import kotlin.random.Random
 
 /**
@@ -44,6 +45,18 @@ class TwitchChatClient(
     val events: Flow<ChatEvent> = _events.asSharedFlow()
 
     private val outbox = Channel<String>(capacity = Channel.UNLIMITED)
+
+    // Wakes a connection that is waiting out its reconnect backoff (see redialNow).
+    private val redial = RedialSignal()
+
+    /**
+     * The device's network came back. A connection waiting out its reconnect
+     * backoff dials now, starting the backoff over, rather than sleeping up to a
+     * minute with the network already back. A connected socket is left alone.
+     */
+    fun redialNow() {
+        redial.request()
+    }
     private val rateLimiter = ChatRateLimiter()
     private var connectionJob: kotlinx.coroutines.Job? = null
     private var currentChannel: String? = null
@@ -69,6 +82,10 @@ class TwitchChatClient(
         credentials: (suspend () -> Pair<String?, String?>)? = null,
     ) {
         val newChannel = channel.lowercase()
+        // The name goes straight into the IRC JOIN line, after the user's PASS. A CR/LF
+        // in it would start a second command sent as that user, so anything that is not
+        // a Twitch login is refused before any state changes.
+        if (!isJoinableChannel(newChannel)) return
         val channelChanged = currentChannel != null && currentChannel != newChannel
         currentChannel = newChannel
         connectionJob?.cancel()
@@ -94,6 +111,8 @@ class TwitchChatClient(
             while (isActive) {
                 val (latestToken, latestUser) = credentials?.let { ask -> runCatching { ask() }.getOrNull() } ?: (token to username)
                 val login = ChatLogin.choose(latestToken, latestUser, rejectedToken)
+                // A redial asked for during the last backoff is answered by this dial.
+                redial.beforeDial()
                 var welcomed = false
                 var loginRejected = false
                 try {
@@ -148,7 +167,10 @@ class TwitchChatClient(
                                 } ?: break
                                 if (frame is Frame.Text) {
                                     val text = frame.readText()
-                                    if (ChatLogin.isWelcome(text)) welcomed = true
+                                    if (ChatLogin.isWelcome(text)) {
+                                        welcomed = true
+                                        redial.onWelcome()
+                                    }
                                     if (ChatLogin.isRejected(text)) {
                                         loginRejected = true
                                         break
@@ -166,6 +188,8 @@ class TwitchChatClient(
                     throw e // disconnect()/scope cancellation — do NOT reconnect
                 } catch (e: Exception) {
                     _events.emit(ChatEvent.ConnectionState(connected = false, reason = e.message))
+                } finally {
+                    redial.onClosed(welcomed)
                 }
                 if (!isActive) break
                 if (loginRejected) {
@@ -179,8 +203,8 @@ class TwitchChatClient(
                 if (welcomed) backoffMs = INITIAL_BACKOFF_MS
                 // Socket dropped (clean close, RECONNECT, idle, or error) — back off and redial.
                 _events.emit(ChatEvent.ConnectionState(connected = false, reason = "reconnecting"))
-                delay(backoffMs + Random.nextLong(0, BACKOFF_JITTER_MS))
-                backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
+                val woken = redial.await(backoffMs + Random.nextLong(0, BACKOFF_JITTER_MS))
+                backoffMs = if (woken) INITIAL_BACKOFF_MS else (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
             }
         }
     }
@@ -253,6 +277,47 @@ class TwitchChatClient(
         const val CLIENT_PING_MS = 60_000L
         const val READ_IDLE_MS = 90_000L
     }
+}
+
+/**
+ * The "network is back, dial now" request for [TwitchChatClient.redialNow].
+ * Only a connection waiting out its backoff should act on it: a request that
+ * arrived while Twitch had the connection accepted used to wait in the channel
+ * and make the next drop, however much later, skip its backoff.
+ */
+internal class RedialSignal {
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    // Written on the connection's coroutine, read from whatever thread reports the network.
+    @Volatile
+    private var connected = false
+
+    fun request() {
+        if (!connected) wake.trySend(Unit)
+    }
+
+    /** A new dial answers any request made during the backoff before it. */
+    fun beforeDial() {
+        wake.tryReceive()
+    }
+
+    /** Twitch accepted the connection: a request made while it was dialling is answered. */
+    fun onWelcome() {
+        connected = true
+        wake.tryReceive()
+    }
+
+    /**
+     * The socket is gone. After an accepted connection, a request still pending
+     * raced the welcome and was meant for a connection that has since worked.
+     */
+    fun onClosed(wasWelcomed: Boolean) {
+        connected = false
+        if (wasWelcomed) wake.tryReceive()
+    }
+
+    /** Waits out a backoff of [timeoutMs]; true if a request cut it short. */
+    suspend fun await(timeoutMs: Long): Boolean = withTimeoutOrNull(timeoutMs) { wake.receive() } != null
 }
 
 /** How the chat client logs in, and what Twitch's answers to it mean. Pure, so it is tested. */
@@ -388,6 +453,7 @@ object TwitchIrcParser {
                 // system-msg is already IRCv3-unescaped by parseTags.
                 systemMessage = tags["system-msg"].orEmpty(),
                 raw = trailing?.let { buildMessageEvent(tags, prefix, it, joinedChannel) },
+                milestone = viewerMilestoneOf(tags),
             )
             "CLEARCHAT" -> ChatEvent.ClearChat(
                 targetUser = trailing,
@@ -452,6 +518,7 @@ object TwitchIrcParser {
             isSubscriber = tags["subscriber"] == "1" || badges.any { it.setId == "subscriber" },
             isModerator = tags["mod"] == "1" || badges.any { it.setId == "moderator" },
             isBroadcaster = badges.any { it.setId == "broadcaster" },
+            replyParentId = tags["reply-parent-msg-id"]?.ifBlank { null },
             replyParentDisplayName = tags["reply-parent-display-name"]?.ifBlank { null },
             replyParentBody = tags["reply-parent-msg-body"]?.ifBlank { null },
             userId = tags["user-id"].orEmpty(),
@@ -600,4 +667,20 @@ object TwitchIrcParser {
         }
         return sb.toString()
     }
+}
+
+/** A Twitch login as IRC expects it in JOIN: lowercase letters, digits, underscore. */
+internal fun isJoinableChannel(channel: String): Boolean = JOINABLE_CHANNEL.matches(channel)
+
+private val JOINABLE_CHANNEL = Regex("^[a-z0-9_]{1,25}$")
+
+/** The milestone a USERNOTICE announces, or null for any other notice. Tag names are Twitch's. */
+internal fun viewerMilestoneOf(tags: Map<String, String>): com.puretv.twitch.core.model.ViewerMilestone? {
+    if (tags["msg-id"] != "viewermilestone") return null
+    return com.puretv.twitch.core.model.ViewerMilestone(
+        login = tags["login"].orEmpty(),
+        category = tags["msg-param-category"].orEmpty(),
+        value = tags["msg-param-value"]?.toIntOrNull(),
+        rewardPoints = (tags["msg-param-copoReward"] ?: tags["msg-param-coporeward"])?.toIntOrNull(),
+    )
 }

@@ -1,5 +1,6 @@
 package com.puretv.twitch.desktop.player
 
+import com.puretv.twitch.core.audio.AudioBoost
 import com.puretv.twitch.core.audio.AudioLevelling
 import com.puretv.twitch.core.audio.AudioNormalizerProfile
 import com.puretv.twitch.core.model.AppSettings
@@ -50,8 +51,12 @@ class VlcEngines(
     // The saved settings (see [audioLevellingInUse]). Read when a player is made; never
     // baked into an instance.
     private val levelling: () -> AudioLevelling?,
+    // The volume boost in percent (see AudioBoost), read each time libVLC is told a volume.
+    private val boostPercent: () -> Int = { AudioBoost.OFF },
+    // The "compatible" video output (Settings > Compatibility): extra libVLC arguments, read when an instance is made.
+    private val videoOutputArgs: (VlcEngineKey) -> List<String> = { emptyList() },
     // How an instance is made for a key. Tests count these without starting libVLC.
-    private val make: (VlcEngineKey) -> VlcEngine = { key -> VlcEngine(key::extraArgs, key::optionalArgs) },
+    private val make: (VlcEngineKey) -> VlcEngine = { key -> VlcEngine(key::extraArgs, { key.optionalArgs() + videoOutputArgs(key) }) },
 ) {
     private val engines = ConcurrentHashMap<VlcEngineKey, VlcEngine>()
 
@@ -60,6 +65,9 @@ class VlcEngines(
 
     /** What the settings ask for now: a strength, or null for off. */
     fun levellingWanted(): AudioLevelling? = levelling()
+
+    /** What libVLC is told for a slider at [volume]: the boost multiplies it, up to 200. */
+    fun engineVolume(volume: Int): Int = AudioBoost.engineVolume(volume, boostPercent())
 
     /** The instance for [key]. Cheap; libVLC loads on first use. Never call warmUp in here. */
     fun engineFor(key: VlcEngineKey): VlcEngine = engines.computeIfAbsent(key, make)

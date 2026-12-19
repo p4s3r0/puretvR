@@ -1,6 +1,8 @@
 package com.puretv.twitch.core.model
 
 import com.puretv.twitch.core.audio.AudioLevelling
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -50,14 +52,17 @@ data class GameInfo(
 )
 
 /** Quality variants parsed out of the Twitch HLS master playlist. */
-enum class StreamQuality(val label: String, val sortOrder: Int) {
-    SOURCE("Source", 0),
+enum class StreamQuality(private val fixedLabel: String, val sortOrder: Int, private val labelKey: Str? = null) {
+    SOURCE("Source", 0, Str.QualitySource),
     P1080P60("1080p60", 1),
     P720P60("720p60", 2),
     P480P("480p", 3),
     P360P("360p", 4),
-    AUDIO_ONLY("Audio Only", 5),
-    AUTO("Auto", -1);
+    AUDIO_ONLY("Audio Only", 5, Str.QualityAudioOnly),
+    AUTO("Auto", -1, Str.QualityAuto);
+
+    /** Resolutions read the same everywhere; the worded ones follow the UI language. */
+    val label: String get() = labelKey?.let { tr(it) } ?: fixedLabel
 
     companion object {
         fun fromVariantName(name: String): StreamQuality = when {
@@ -135,6 +140,8 @@ data class ChatMessage(
     val isSubscriber: Boolean,
     val isModerator: Boolean,
     val isBroadcaster: Boolean,
+    /** The id of the message this one replies to (IRC `reply-parent-msg-id`); lets a reply jump to its parent. */
+    val replyParentId: String? = null,
     val replyParentDisplayName: String? = null,
     val replyParentBody: String? = null,
     /** Set when a moderator deletes this message (CLEARMSG) or times out / bans the
@@ -152,6 +159,8 @@ data class ChatMessage(
     /** Loaded from the recent-messages service when chat opened, not seen live.
      *  Drawn slightly dimmed so the viewer can tell where live chat starts. */
     val isHistory: Boolean = false,
+    /** A viewer milestone notice (a shared watch streak): drawn as a highlighted banner rather than a plain system line. */
+    val isMilestone: Boolean = false,
 )
 
 /** A non-base emote drawn over a base emote (7TV zero-width / overlay cosmetics). */
@@ -160,6 +169,8 @@ data class EmoteLayer(
     val name: String,
     val provider: EmoteProvider,
     val animated: Boolean = false,
+    /** A still of an animated emote, for when animation is off (see [ChannelEmote.staticUrl]). */
+    val staticUrl: String? = null,
 )
 
 sealed class MessagePart {
@@ -175,6 +186,8 @@ sealed class MessagePart {
         val provider: EmoteProvider,
         val animated: Boolean = false,
         val overlays: List<EmoteLayer> = emptyList(),
+        /** A still of an animated emote, for when animation is off (see [ChannelEmote.staticUrl]). */
+        val staticUrl: String? = null,
     ) : MessagePart()
 }
 
@@ -184,7 +197,12 @@ enum class EmoteProvider { BTTV, FFZ, SEVENTV, TWITCH }
 
 sealed class ChatEvent {
     data class Message(val message: ChatMessage) : ChatEvent()
-    data class UserNotice(val systemMessage: String, val raw: ChatMessage?) : ChatEvent()
+    data class UserNotice(
+        val systemMessage: String,
+        val raw: ChatMessage?,
+        /** Set for a `viewermilestone` notice (a viewer sharing a watch streak and the like). */
+        val milestone: ViewerMilestone? = null,
+    ) : ChatEvent()
     data class ClearChat(val targetUser: String?, val durationSeconds: Int?) : ChatEvent()
     data class ClearMessage(val targetMessageId: String) : ChatEvent()
     /**
@@ -232,6 +250,12 @@ data class ChannelEmote(
     val provider: EmoteProvider,
     val animated: Boolean,
     val zeroWidth: Boolean = false,
+    /**
+     * A still image of an animated emote, far smaller than [url], for when animation
+     * is off. Null when there is none (or the emote is already still). Defaulted so
+     * lists cached before it existed still decode.
+     */
+    val staticUrl: String? = null,
 )
 
 // ---- Settings ----
@@ -249,7 +273,11 @@ const val TV_CHAT_BESIDE_VIDEO = "side"
  *  - STANDARD ("Sharp") — ewa_lanczossharp + CAS sharpening; general / live-action content.
  *  - ANIME   — Anime4K Mode-A shader pipeline; line sharpening + artefact reduction for animation.
  *  NOTE: persistence keys off the enum NAME (see parseUpscalingMode), so the label is free to change. */
-enum class UpscalingMode(val label: String) { OFF("Off"), STANDARD("Sharp"), ANIME("Anime") }
+enum class UpscalingMode(private val labelKey: Str) {
+    OFF(Str.Off), STANDARD(Str.UpscaleSharp), ANIME(Str.UpscaleAnime);
+
+    val label: String get() = tr(labelKey)
+}
 
 /** Selects which media-player backend handles playback.
  *  VLC  — VLCJ / libVLC (current default; stable, battle-tested).
@@ -271,6 +299,10 @@ data class AppSettings(
     // During background play with nothing on screen, fetch only the audio-only
     // rendition instead of video nobody sees. Android phone only.
     val audioOnlyInBackground: Boolean = true,
+    // Leaving a live stream for another screen of the app keeps it playing in a small
+    // player docked in the corner (Windows, macOS, Linux and the phone). Off ends the
+    // stream on leaving, as before. TV does not have one.
+    val miniPlayerOnLeave: Boolean = true,
 
     // Go-live alerts, per channel. Windows shows a tray notification, the phone a
     // system notification, TV an in-app banner. liveNotifications is the global
@@ -281,6 +313,8 @@ data class AppSettings(
     val liveNotifications: Boolean = true,
     val notifyMutedLogins: Set<String> = emptySet(),
     val notifyChannels: Set<String> = emptySet(),
+    // Only announce a go-live when the stream has Drops switched on. Off by default.
+    val notifyOnlyDrops: Boolean = false,
     // The "alerts are now per channel" note in Settings was dismissed.
     val perChannelNoteDismissed: Boolean = false,
     // closeToTray and trayHintShown are unused now: the close button always quits and
@@ -315,6 +349,28 @@ data class AppSettings(
     val chatHistory: Boolean = true,
     // The one-time "uploaded images are public" notice was accepted. Android phone only.
     val imageUploadNoticeSeen: Boolean = false,
+    // Desktop chat panel: the side column width in dp, where chat sits ("side",
+    // "overlay" or "overlay_immersive": over the video always, or only in theater and
+    // fullscreen), how solid it is over the video (0 to 1), and whether it was left open.
+    val desktopChatWidthDp: Float = 340f,
+    val desktopChatPlacement: String = "side",
+    /** Desktop: what opening a live channel does, "watch" or "page" (see LiveOpen). */
+    val desktopLiveOpen: String = "watch",
+    /** Desktop: the sidebar puts Live now above the navigation instead of below it. */
+    val desktopRailLiveFirst: Boolean = false,
+    /** Desktop: slow / emote-only / followers-only chips above the chat box. */
+    val showRoomModes: Boolean = true,
+    /** Desktop: how the interface is drawn (Skia backend); "auto", "d3d", "gl" or "software". Applies after a restart. */
+    val desktopRenderApi: String = "auto",
+    /** Desktop: "auto" or "compatible" video output, for overlay and capture software. Applies after a restart. */
+    val desktopVideoOutput: String = "auto",
+    /** Desktop: the one-time "drag the edge to resize chat" hint has been shown. */
+    val desktopChatWidthHintSeen: Boolean = false,
+    val desktopChatOverlayOpacity: Float = 0.72f,
+    val desktopChatOpen: Boolean = true,
+    // The player's volume (0 to 100) and mute, kept between sessions. Desktop only for now.
+    val playerVolume: Int = 50,
+    val playerMuted: Boolean = false,
 
     // UI
     val theme: String = "dark", // palette key: dark (Violet Dusk), ember, teal, amoled, forest
@@ -353,8 +409,15 @@ data class AppSettings(
     // video when it is shown larger than it was sent (on by default). HDR turns SDR
     // streams into HDR on a display in Windows HDR mode; it changes the broadcaster's
     // look a lot, so it is the viewer's choice (off by default). mpv only.
-    val rtxSuperResolution: Boolean = true,
+    // Desktop: volume boost above 100%, as a percentage (100 = none, see AudioBoost).
+    val audioBoostPercent: Int = 100,
+    // Off until the viewer turns it on: its effect depends on the driver and the display, and it costs GPU.
+    val rtxSuperResolution: Boolean = false,
     val rtxHdr: Boolean = false,
+
+    // Desktop only. Keeps a local, redacted record of recent ad breaks (see AdBreakCapture),
+    // saved to a file on a long hold or a player restart. Off unless the viewer turns it on.
+    val adBreakCapture: Boolean = false,
 
     // Remote control (Wave 4), TV only. With the player controls hidden, Up and Down
     // change channel; off, they show the controls instead (the Channel Up/Down keys
@@ -364,4 +427,28 @@ data class AppSettings(
     // Phone player (issue #46): a vertical swipe on the left half of the video sets
     // the screen brightness, on the right half the volume. Android phone only.
     val playerSwipeGestures: Boolean = true,
+
+    // How fast past broadcasts play, 0.5x to 2x (see vod.VodSpeed). VODs only: live
+    // keeps its own small speed changes for latency. Phone and TV for now; older
+    // settings files load at normal speed.
+    val vodPlaybackSpeed: Float = 1f,
+
+    // UI language: "system" (follow the device) or an AppLanguage tag such as "de".
+    // Older settings files load following the system. See i18n.LanguageSetting.
+    val language: String = "system",
 )
+
+/**
+ * A viewer milestone Twitch announced in chat (USERNOTICE `msg-id=viewermilestone`),
+ * for example someone sharing a watch streak. [category] is Twitch's own word for it
+ * (`watch-streak`), [value] the number it reached, and [rewardPoints] the channel
+ * points it earned them when Twitch says so.
+ */
+data class ViewerMilestone(
+    val login: String,
+    val category: String,
+    val value: Int?,
+    val rewardPoints: Int?,
+) {
+    val isWatchStreak: Boolean get() = category == "watch-streak"
+}

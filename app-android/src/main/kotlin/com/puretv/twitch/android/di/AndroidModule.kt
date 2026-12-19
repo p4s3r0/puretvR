@@ -25,6 +25,7 @@ import com.puretv.twitch.android.ui.BrowseViewModel
 import com.puretv.twitch.android.ui.CategoryViewModel
 import com.puretv.twitch.android.ui.ChannelViewModel
 import com.puretv.twitch.android.ui.HomeViewModel
+import com.puretv.twitch.android.ui.HistoryViewModel
 import com.puretv.twitch.android.ui.FollowingViewModel
 import com.puretv.twitch.android.ui.LoginViewModel
 import com.puretv.twitch.android.ui.SearchViewModel
@@ -40,6 +41,7 @@ import com.puretv.twitch.core.notify.LiveFollowsMonitor
 import com.puretv.twitch.core.emotes.EmoteCache
 import com.puretv.twitch.core.emotes.PersistentEmoteCache
 import com.puretv.twitch.core.storage.FileTextStore
+import com.puretv.twitch.core.history.WatchHistory
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.flow.first
@@ -86,6 +88,10 @@ val androidModule = module {
     single { get<PureTvDatabase>().cachedEmoteDao() }
     // Emote lists survive restarts so chat shows emotes on its first lines.
     single<EmoteCache> { PersistentEmoteCache(FileTextStore(File(androidContext().cacheDir, "emotes"))) }
+    // Watch history is the viewer's own data, so it lives in files/, not the cache
+    // folder the system may clear. Local only.
+    single { WatchHistory(FileTextStore(File(androidContext().filesDir, "history")), System::currentTimeMillis) }
+    single { com.puretv.twitch.core.chat.BlockedUsers(FileTextStore(File(androidContext().filesDir, "chat"))) }
     single { get<PureTvDatabase>().watchHistoryDao() }
     single { get<PureTvDatabase>().searchHistoryDao() }
     single { get<PureTvDatabase>().localFollowDao() }
@@ -172,6 +178,7 @@ val androidModule = module {
     // Background play (issue #27): the media session service's on/off switch and
     // the leave/return pause rules, shared by the stream screen and MainActivity.
     single { BackgroundPlayback(get(), get()) }
+    single { com.puretv.twitch.android.player.PowerSaveMode(androidContext()) }
     single { AndroidUpdateManager(get()) }
     // Chat image sharing (i.nuuls.com).
     single { com.puretv.twitch.android.data.ImageUploader(androidContext(), get()) }
@@ -180,14 +187,16 @@ val androidModule = module {
     // get() resolves each constructor argument by type, so argument order does
     // not matter as long as every type is bound above (the DAOs are).
     viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { HistoryViewModel(get(), get(), get()) }
     viewModel { FollowingViewModel(get(), get(), get(), get()) }
     viewModel { WelcomeViewModel(get(), get()) }
     viewModel { BrowseViewModel(get(), get()) }
     viewModel { SearchViewModel(get(), get()) }
     viewModel { (gameId: String) -> CategoryViewModel(gameId, get()) }
-    viewModel { (channelLogin: String) -> StreamViewModel(channelLogin, get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { (channelLogin: String) -> StreamViewModel(channelLogin, get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { (channelLogin: String) -> ChannelViewModel(channelLogin, get(), get(), get()) }
-    viewModel { (launch: VodLaunch) -> VodPlayerViewModel(launch, get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { (launch: VodLaunch) -> VodPlayerViewModel(launch, get(), get(), get(), get(), get(), get(), get(), get(), clips = get()) }
+    viewModel { (userId: String, login: String) -> com.puretv.twitch.android.ui.ClipListViewModel(userId, login, get()) }
     viewModel { SettingsViewModel(get()) }
     viewModel { LoginViewModel(get(), get(), get()) }
 }

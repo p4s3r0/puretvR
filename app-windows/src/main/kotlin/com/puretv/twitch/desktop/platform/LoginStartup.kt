@@ -1,5 +1,7 @@
 package com.puretv.twitch.desktop.platform
 
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
 import java.io.File
@@ -26,13 +28,13 @@ object LoginStartup {
     private val launcher: String?
         get() = System.getProperty("jpackage.app-path")?.takeIf { it.isNotBlank() }
 
-    val isAvailable: Boolean get() = launcher != null
+    val isAvailable: Boolean get() = launcher != null && !Sandbox.isFlatpak
 
     /** What Settings calls the switch on this OS. */
     fun label(os: HostOs = HostOs.current): String = when (os) {
-        HostOs.WINDOWS -> "Start with Windows"
-        HostOs.MACOS -> "Open at login"
-        HostOs.LINUX -> "Start when I log in"
+        HostOs.WINDOWS -> tr(Str.StartupWindows)
+        HostOs.MACOS -> tr(Str.StartupMac)
+        HostOs.LINUX -> tr(Str.StartupLinux)
     }
 
     /** Adds or removes the entry. False when it could not be changed. */

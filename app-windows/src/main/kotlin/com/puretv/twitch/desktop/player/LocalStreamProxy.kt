@@ -1,43 +1,63 @@
 package com.puretv.twitch.desktop.player
 
 import com.puretv.twitch.core.adblock.AdBlockEngine
+import com.puretv.twitch.core.adblock.AdBreakCapture
+import com.puretv.twitch.desktop.platform.AppDirs
+import java.io.File
 import com.puretv.twitch.core.adblock.AdMarkers
 import com.puretv.twitch.core.adblock.BackupStreamResolver
 import com.puretv.twitch.core.adblock.MediaPlaylistCleaner
+import com.puretv.twitch.core.adblock.PrefetchGate
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
 import com.puretv.twitch.core.model.AdBlockStrategyResult
 import com.puretv.twitch.core.model.CleanStreamResult
 import com.puretv.twitch.core.model.StreamQuality
-import com.puretv.twitch.core.stream.HlsMasterParser
-import com.puretv.twitch.core.stream.PlayableStreamCache
-import com.puretv.twitch.core.stream.StreamResolver
+import com.puretv.twitch.core.stream.LiveEdge
 import com.puretv.twitch.core.stream.Failure
 import com.puretv.twitch.core.stream.FailureKind
+import com.puretv.twitch.core.stream.HlsMasterParser
+import com.puretv.twitch.core.stream.PlayableStreamCache
 import com.puretv.twitch.core.stream.StreamFailures
+import com.puretv.twitch.core.stream.StreamResolver
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.contentLength
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readAvailable
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.http.isSuccess
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import io.ktor.client.plugins.timeout
-import io.ktor.http.isSuccess
-import kotlinx.coroutines.CancellationException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * SECTION 08.3 [CRITICAL] — local ad-blocked HLS delivery.
@@ -65,7 +85,7 @@ class LocalStreamProxy(
     private val playableStreamCache: PlayableStreamCache,
     private val adBlockEngine: AdBlockEngine,
     private val httpClient: HttpClient,
-    backupStreamResolver: BackupStreamResolver,
+    private val backupStreamResolver: BackupStreamResolver,
     /** Settings > Low latency, read on every variant refresh. */
     lowLatency: () -> Boolean = { false },
 ) {
@@ -73,6 +93,111 @@ class LocalStreamProxy(
         // A playlist refresh normally takes 100 to 300 ms; see fetchVariant.
         private const val VARIANT_TIMEOUT_MS = 3_000L
         private const val VARIANT_ATTEMPTS = 2
+
+        // A promoted segment is still being written: it arrives at about its own
+        // length (2 s), and the player has moved past it well before this.
+        private const val SEGMENT_TIMEOUT_MS = 10_000L
+
+        // A Twitch segment is 2 s of video, a few MB at the very most: anything larger is
+        // not one, and is refused rather than buffered whole.
+        internal const val MAX_SEGMENT_BYTES = 8 * 1024 * 1024
+
+        // Prefetches held at once. A low-latency player holds one or two; multi-stream a few
+        // more. The cap keeps a flood of local requests from piling up downloads and waits.
+        internal const val MAX_HELD_PREFETCHES = 24
+
+        /**
+         * All of [channel], or null when it carries more than [max] bytes. Read in chunks so
+         * an oversized body is dropped as soon as it passes the cap instead of first being
+         * buffered whole.
+         */
+        internal suspend fun readCapped(channel: ByteReadChannel, max: Int): ByteArray? {
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = channel.readAvailable(buffer, 0, buffer.size)
+                if (read < 0) break
+                if (out.size().toLong() + read > max) return null
+                out.write(buffer, 0, read)
+            }
+            return out.toByteArray()
+        }
+
+        /** The channel a player was given by [streamUrl], or null for any other URL. */
+        fun channelOfStreamUrl(url: String?): String? =
+            url?.takeIf { it.startsWith("http://$HOST:$PORT/stream?") }
+                ?.let { queryParam(it, "channel") }
+
+        /** The player tag (see [forPlayer]) of a URL this proxy handed out, or null. */
+        fun playerOfUrl(url: String?): String? =
+            url?.takeIf { it.startsWith("http://$HOST:$PORT/") }?.let { validPlayer(queryParam(it, PLAYER_PARAM)) }
+
+        /**
+         * [streamUrl] tagged with [playerId], the player that will play it. The tag rides
+         * along into the variant and prefetch URLs the proxy hands that player, so stopping
+         * it lets go of only its own held segments: two players can share a channel (a
+         * window and a multi-stream tile) and so the same cached variant URLs. Other URLs
+         * are returned as they are.
+         */
+        fun forPlayer(streamUrl: String, playerId: Int): String {
+            if (channelOfStreamUrl(streamUrl) == null) return streamUrl
+            val untagged = streamUrl.replace(Regex("&$PLAYER_PARAM=[^&]*"), "")
+            return "$untagged&$PLAYER_PARAM=$playerId"
+        }
+
+        /** A query parameter of [url], undecoded; null when missing or blank. */
+        private fun queryParam(url: String, name: String): String? =
+            url.substringAfter('?', "").split('&')
+                .firstOrNull { it.startsWith("$name=") }
+                ?.substringAfter('=')?.takeIf { it.isNotBlank() }
+
+        private const val PLAYER_PARAM = "p"
+
+        // Player tags are numbers; anything else in a request is ignored rather than echoed.
+        private fun validPlayer(raw: String?): String? = raw?.takeIf { it.length in 1..9 && it.all { c -> c in '0'..'9' } }
+
+        // The running proxy (one per app), for players that do not hold a reference.
+        @Volatile private var running: LocalStreamProxy? = null
+
+        /** How old the end of the playlist last sent to player [playerId] was (null: untagged player), or null when unknown or stale. */
+        fun liveEdgeAgeMs(playerId: Int?): Long? {
+            val reading = running?.liveEdgeReadings?.get(playerId?.toString().orEmpty()) ?: return null
+            return reading.ageMs.takeIf { System.currentTimeMillis() - reading.atMs <= EDGE_READING_FRESH_MS }
+        }
+
+        private const val EDGE_READING_FRESH_MS = 15_000L
+
+        /**
+         * A player is leaving [streamUrl] (stopping, or switching to another stream):
+         * lets go of that player's held prefetch segments (see [releaseHeldSegments]).
+         * No-op for URLs this proxy did not hand out, or that carry no player tag.
+         */
+        fun playerLeaving(streamUrl: String?) {
+            val player = playerOfUrl(streamUrl) ?: return
+            running?.releaseHeldSegments(player)
+        }
+
+        /**
+         * Adds the [player] tag to the prefetch URLs in a media playlist served to that
+         * player: the ad blocker wraps them (PrefetchGate.wrap) without knowing who asked.
+         */
+        internal fun tagPrefetches(playlist: String, player: String?): String {
+            if (player == null) return playlist
+            val prefix = "http://$HOST:$PORT/prefetch?"
+            if (prefix !in playlist) return playlist
+            return playlist.lines().joinToString("\n") { line ->
+                if (line.trim().startsWith(prefix)) "${line.trimEnd()}&$PLAYER_PARAM=$player" else line
+            }
+        }
+
+        /**
+         * The longest the first media playlist can take to reach the player: every
+         * try of [fetchVariant], then the cleaner's backup waits and its all-ad
+         * hold. While a hold is on, [PlaybackStallWatchdog] waits longer than this
+         * before calling a stream that never started stuck.
+         */
+        internal const val MAX_FIRST_PLAYLIST_MS =
+            VARIANT_ATTEMPTS * VARIANT_TIMEOUT_MS + MediaPlaylistCleaner.MAX_HELD_REFRESH_MS
 
         /** One attribute of an `#EXT-X-STREAM-INF` line (quotes removed), or "". */
         internal fun hlsAttr(line: String, name: String): String =
@@ -214,7 +339,14 @@ class LocalStreamProxy(
     private val variantSequenceNormalizations = AtomicInteger(0)
     private val variantTimelineSegmentsTrimmed = AtomicInteger(0)
     private val variantFailures = AtomicInteger(0)
+    private val prefetchServed = AtomicInteger(0)
+    private val prefetchRefused = AtomicInteger(0)
     private val variantFallback = VariantFallback()
+
+    // How old the end of the media playlist was when it last went to each player (keyed by its
+    // tag, "" for an untagged one), for the stats overlay and diagnostics. See [LiveEdge].
+    private class EdgeReading(val ageMs: Long, val atMs: Long)
+    private val liveEdgeReadings = java.util.concurrent.ConcurrentHashMap<String, EdgeReading>()
 
     private sealed interface VariantFetch {
         class Playlist(val body: String) : VariantFetch
@@ -249,6 +381,47 @@ class LocalStreamProxy(
         }
         return outcome
     }
+
+    private class Segment(val bytes: ByteArray, val contentType: ContentType)
+
+    // How many /prefetch requests are in flight (see MAX_HELD_PREFETCHES).
+    private val prefetchesInFlight = AtomicInteger(0)
+
+    // Each /prefetch request waiting on Twitch's listing, by the player tag it came with
+    // ("" for none), so a stopping player can let go of only its own held segments.
+    private val heldPrefetches = ConcurrentHashMap<CompletableDeferred<Unit>, String>()
+
+    init {
+        running = this
+    }
+
+    /**
+     * Answers every held prefetch segment of [player] at once (as refused), because
+     * that player is stopping. libVLC waits for its open segment request when
+     * stopped, so without this, switching away from a low-latency stream could hold
+     * up the next one by the length of a hold. Other players keep theirs, even on the
+     * same channel (a multi-view tile or popped-out window shares its variant URLs).
+     */
+    fun releaseHeldSegments(player: String) {
+        heldPrefetches.forEach { (release, owner) ->
+            if (owner == player) release.complete(Unit)
+        }
+    }
+
+    /** A segment from Twitch's CDN, or null if it could not be had (or is too big to be one). */
+    private suspend fun fetchSegment(url: String): Segment? = try {
+        httpClient.prepareGet(url) { timeout { requestTimeoutMillis = SEGMENT_TIMEOUT_MS } }.execute { response ->
+            val declared = response.contentLength()
+            if (!response.status.isSuccess() || (declared != null && declared > MAX_SEGMENT_BYTES)) return@execute null
+            val bytes = readCapped(response.bodyAsChannel(), MAX_SEGMENT_BYTES) ?: return@execute null
+            Segment(bytes, response.contentType() ?: ContentType("video", "mp2t"))
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
     private val lastSuccess = AtomicReference<FetchSnapshot?>(null)
     private val lastFailure = AtomicReference<FetchSnapshot?>(null)
     private val lastVariant = AtomicReference<FetchSnapshot?>(null)
@@ -263,21 +436,79 @@ class LocalStreamProxy(
 
     // Test hook (see GET /simulate): when true, EVERY variant is treated as if
     // it contained an ad, forcing the backup player-type swap so the whole path
-    // (embed/popout token mint → master fetch → same-quality match → clean
+    // (backup token mint → master fetch → same-quality match → clean
     // check → serve) can be exercised live without waiting for a real midroll.
-    // Mirrors vaft's window.simulateAds().
+    // The same idea as a browser blocker's ad-simulation switch.
     private val simulateAds = AtomicBoolean(false)
 
-    // The ad-blocking rules shared with the phone and TV apps. VLC copes with an
-    // empty window on its own (and the stream screen has a stall watchdog), so
-    // the issue #22 hold is an ExoPlayer-only behaviour.
+    // Which channels have an all-ad window held right now (see adHoldActivityMs).
+    private val adHolds = AdHoldTracker()
+
+    /**
+     * Now while an all-ad window of [channelLogin] is being held, otherwise when the last
+     * such hold ended, or null. The stall watchdog waits out a pre-roll only while this
+     * says one is held, rather than always allowing for the longest hold.
+     */
+    fun adHoldActivityMs(channelLogin: String): Long? = adHolds.lastActivityMs(channelLogin)
+
+    // Decides promoted prefetch hints; the /prefetch route also asks it which URLs it handed out.
+    private val prefetchGate = PrefetchGate("http://$HOST:$PORT/prefetch")
+
+    // The ad-blocking rules shared with the phone and TV apps, including the
+    // issue #22 hold: an all-ad window with no clean backup is held (re-fetched
+    // until content appears) rather than served. VLC read an empty playlist as a
+    // stream with nothing left in it, and for a 30 s pre-roll that was 15 empty
+    // refreshes in a row, ending in an offline error or a frozen picture.
+    // Opt-in record of recent ad breaks (Settings > Ad blocking). Off until the viewer
+    // turns it on; saved to a file when a hold runs long or the player is restarted.
+    val adBreakCapture = AdBreakCapture(System::currentTimeMillis)
+    private val captureSaver by lazy { AdBreakCaptureSaver(File(AppDirs.data, "ad-break-captures")) }
+
+    init {
+        // Called on the thread serving a playlist: the text is taken now, the file is written
+        // on a thread of its own so the player is not kept waiting on the disk.
+        adBreakCapture.onTrigger = { reason ->
+            val text = captureText()
+            Thread({ captureSaver.save(text, reason) }, "ad-break-capture").apply { isDaemon = true }.start()
+        }
+    }
+
+    /** Settings turns the capture on or off; off also forgets what was recorded. */
+    fun setAdBreakCapture(on: Boolean) {
+        adBreakCapture.enabled = on
+        if (!on) adBreakCapture.clear()
+    }
+
+    /** The capture as text, redacted, with [header] lines (app version and so on) first. */
+    fun captureText(header: List<String> = emptyList()): String =
+        adBreakCapture.render(
+            header + "OS: ${System.getProperty("os.name")} ${System.getProperty("os.version")}",
+        )
+
+    /** Saves the capture now, whatever happened recently. Null when the file could not be written. */
+    fun saveCapture(header: List<String> = emptyList()): File? =
+        captureSaver.save(captureText(header), "saved by viewer", force = true)
+
+    /** The folder the capture files go to. */
+    val captureFolder: File get() = captureSaver.folder
+
+    /** The player was restarted by the stall watchdog: the moment worth keeping. */
+    fun noteWatchdogRestart(channelLogin: String?, detail: String) {
+        adBreakCapture.trigger(channelLogin, "watchdog-restart", detail)
+    }
+
     private val cleaner = MediaPlaylistCleaner(
+        capture = adBreakCapture,
         adBlockEngine = adBlockEngine,
         backupStreamResolver = backupStreamResolver,
         httpClient = httpClient,
         nowMs = System::currentTimeMillis,
-        holdEmptyWindows = false,
+        holdEmptyWindows = true,
         lowLatency = lowLatency,
+        onHold = { channel, holding ->
+            if (!channel.isNullOrBlank()) if (holding) adHolds.started(channel) else adHolds.ended(channel)
+        },
+        prefetchGate = prefetchGate,
     )
 
     /**
@@ -315,6 +546,7 @@ class LocalStreamProxy(
                     val quality = runCatching { StreamQuality.valueOf(qualityParam ?: "AUTO") }.getOrDefault(StreamQuality.AUTO)
                     // Multi-stream tiles cap the picture by tile count (see TileQuality).
                     val capHeight = call.request.queryParameters["cap"]?.toIntOrNull()
+                    val player = validPlayer(call.request.queryParameters[PLAYER_PARAM])
 
                     totalRequests.incrementAndGet()
                     streamFailures.remove(channel.lowercase())
@@ -324,6 +556,9 @@ class LocalStreamProxy(
                     if (capHeight == null) adBlockEngine.claimChannel(channel)
                     runCatching {
                         val playable = playableStreamCache.get(channel)
+                        // Mint the backup sessions while VLC is still reading the master,
+                        // so a pre-roll on the first media playlist finds them ready.
+                        backupStreamResolver.prewarm(channel, System.currentTimeMillis())
                         // Resolution already fetched and validated the master; reuse it.
                         adBlockEngine.resolveCleanStream(
                             playable.masterUrl,
@@ -358,7 +593,7 @@ class LocalStreamProxy(
                                 // CRITICAL: rewrite variant URLs so VLC fetches each per-quality
                                 // media playlist through us (ad-block choke point).
                                 val singleRendition = HlsMasterParser.parseVariants(qualityFiltered).size == 1
-                                val rewrittenMaster = rewriteVariantUrls(qualityFiltered, channel, singleRendition)
+                                val rewrittenMaster = rewriteVariantUrls(qualityFiltered, channel, singleRendition, player)
                                 lastSuccess.set(snapshot(channel, result, rewrittenMaster))
                                 call.respondText(
                                     text = rewrittenMaster,
@@ -415,7 +650,7 @@ class LocalStreamProxy(
                 // SECTION 4 IN PRACTICE — every variant (per-quality media) playlist
                 // VLC requests comes through here. When it contains a stitched ad we
                 // first try the BACKUP PLAYER-TYPE SWAP (Section 4.1): fetch the same
-                // quality from an `embed`/`popout` manifest and, if that one is clean,
+                // quality from a backup player type's manifest and, if that one is clean,
                 // serve it verbatim — seamless, no stall. Only if every backup is also
                 // ad-showing do we fall back to ManifestRewriter stripping (Section 4.3,
                 // which freezes through the ad). Clean playlists pass straight through.
@@ -443,10 +678,40 @@ class LocalStreamProxy(
                     val channel = call.request.queryParameters["channel"].orEmpty()
                     val resolution = call.request.queryParameters["res"].orEmpty()
                     val frameRate = call.request.queryParameters["fps"]?.toDoubleOrNull() ?: 0.0
+                    val player = validPlayer(call.request.queryParameters[PLAYER_PARAM])
                     variantFetches.incrementAndGet()
+                    val callJob = currentCoroutineContext()[Job]
                     val fetched = fetchVariant(originalUrl)
                     if (fetched is VariantFetch.Failed) {
                         variantFailures.incrementAndGet()
+                        // A 4xx means this session is gone (expired, or Twitch moved the
+                        // stream). A backup session of the same stream can carry on at the
+                        // same quality, on the same timeline, without restarting VLC.
+                        if (fetched.status.value in 400..499) {
+                            val failover = cleaner.failover(
+                                variantUrl = originalUrl,
+                                channelLogin = channel.ifBlank { null },
+                                quality = MediaPlaylistCleaner.VariantQuality(resolution, frameRate),
+                                singleRendition = call.request.queryParameters["single"] == "1",
+                            )
+                            if (failover != null) {
+                                variantBackupSwaps.incrementAndGet()
+                                lastVariant.set(
+                                    FetchSnapshot(
+                                        channel = channel.ifBlank { "(variant)" },
+                                        strategy = "FAILOVER_${failover.backupPlayerType?.uppercase()}",
+                                        contentLength = failover.content.length,
+                                        containsStitchedAdMarker = false,
+                                        sample = failover.content.take(800),
+                                        timestampMs = System.currentTimeMillis(),
+                                        errorMessage = fetched.reason,
+                                    ),
+                                )
+                                variantFallback.remember(originalUrl, failover.content)
+                                call.respondText(text = tagPrefetches(failover.content, player), contentType = ContentType.parse("application/vnd.apple.mpegurl"))
+                                return@get
+                            }
+                        }
                         val stale = variantFallback.fallback(originalUrl)
                         lastVariant.set(
                             FetchSnapshot(
@@ -460,7 +725,7 @@ class LocalStreamProxy(
                             ),
                         )
                         if (stale != null) {
-                            call.respondText(text = stale, contentType = ContentType.parse("application/vnd.apple.mpegurl"))
+                            call.respondText(text = tagPrefetches(stale, player), contentType = ContentType.parse("application/vnd.apple.mpegurl"))
                         } else {
                             call.respondText(
                                 text = "# Variant fetch failed: ${fetched.reason}",
@@ -482,6 +747,9 @@ class LocalStreamProxy(
                             channelLogin = channel.ifBlank { null },
                             quality = MediaPlaylistCleaner.VariantQuality(resolution, frameRate),
                             forceAd = simulateAds.get(),
+                            // A hold ends as soon as VLC drops this request (a quality
+                            // change, a stop, its own timeout): Ktor cancels the call.
+                            isCancelled = { callJob?.isActive == false },
                             singleRendition = call.request.queryParameters["single"] == "1",
                         )
                         when (cleaned.strategy) {
@@ -495,6 +763,9 @@ class LocalStreamProxy(
                             variantTimelineSegmentsTrimmed.addAndGet(cleaned.segmentsTrimmed)
                         }
                         val deliveredText = cleaned.content
+                        LiveEdge.ageMs(deliveredText, System.currentTimeMillis())?.let {
+                            liveEdgeReadings[player.orEmpty()] = EdgeReading(it, System.currentTimeMillis())
+                        }
                         val strategy = cleaned.backupPlayerType
                             ?.let { "BACKUP_${it.uppercase()}" }
                             ?: cleaned.strategy.name
@@ -511,9 +782,73 @@ class LocalStreamProxy(
                         )
                         variantFallback.remember(originalUrl, deliveredText)
                         call.respondText(
-                            text = deliveredText,
+                            text = tagPrefetches(deliveredText, player),
                             contentType = ContentType.parse("application/vnd.apple.mpegurl"),
                         )
+                    }
+                }
+
+                // A prefetch hint promoted into a segment (low latency, one
+                // rendition). It may be the first segment of an ad pod that no
+                // playlist has marked yet, so it is only served once Twitch lists
+                // it as content (see PrefetchGate); refused, VLC and mpv skip it.
+                // Twitch is still writing it, so the download starts at once and
+                // the wait for the listing runs alongside it.
+                get("/prefetch") {
+                    val url = call.request.queryParameters["url"].orEmpty()
+                    val variant = call.request.queryParameters["variant"].orEmpty()
+                    if (!isAllowedVariantHost(url) || !isAllowedVariantHost(variant)) {
+                        call.respondText("Disallowed upstream host", status = HttpStatusCode.Forbidden)
+                        return@get
+                    }
+                    // Only a hint some playlist named was ever handed to a player. Anything
+                    // else is a request no player made, and is refused before any download.
+                    if (!prefetchGate.knownHint(url)) {
+                        prefetchRefused.incrementAndGet()
+                        call.respondText("", status = HttpStatusCode.NotFound)
+                        return@get
+                    }
+                    if (prefetchesInFlight.incrementAndGet() > MAX_HELD_PREFETCHES) {
+                        prefetchesInFlight.decrementAndGet()
+                        prefetchRefused.incrementAndGet()
+                        call.respondText("", status = HttpStatusCode.ServiceUnavailable)
+                        return@get
+                    }
+                    // Released early when the player that asked stops (see
+                    // releaseHeldSegments): libVLC's stop waits for this request, so a
+                    // hold would otherwise delay the next stream by up to its deadline.
+                    val release = CompletableDeferred<Unit>()
+                    heldPrefetches[release] = validPlayer(call.request.queryParameters[PLAYER_PARAM]).orEmpty()
+                    val (allowed, segment) = try {
+                        coroutineScope {
+                            val download = async { fetchSegment(url) }
+                            val verdict = async { cleaner.awaitPromoted(url, variant) }
+                            val allowed = select { verdict.onAwait { it }; release.onAwait { false } }
+                            if (!allowed) {
+                                verdict.cancel()
+                                download.cancel()
+                                false to null
+                            } else {
+                                select<Pair<Boolean, Segment?>> {
+                                    download.onAwait { true to it }
+                                    release.onAwait { download.cancel(); false to null }
+                                }
+                            }
+                        }
+                    } finally {
+                        heldPrefetches.remove(release)
+                        prefetchesInFlight.decrementAndGet()
+                    }
+                    when {
+                        !allowed -> {
+                            prefetchRefused.incrementAndGet()
+                            call.respondText("", status = HttpStatusCode.NotFound)
+                        }
+                        segment == null -> call.respondText("", status = HttpStatusCode.BadGateway)
+                        else -> {
+                            prefetchServed.incrementAndGet()
+                            call.respondBytes(segment.bytes, segment.contentType)
+                        }
                     }
                 }
 
@@ -526,7 +861,7 @@ class LocalStreamProxy(
                 //   http://localhost:7979/simulate?ads=on   (then watch /diag)
                 //   http://localhost:7979/simulate?ads=off
                 // With it on, variant_backup_swaps should climb and playback
-                // should keep going (we serve the clean embed/popout playlist).
+                // should keep going (we serve the clean backup playlist).
                 get("/simulate") {
                     when (call.request.queryParameters["ads"]?.lowercase()) {
                         "on", "true", "1" -> simulateAds.set(true)
@@ -565,11 +900,8 @@ class LocalStreamProxy(
             runCatching { server.stop(0, 0) } // release anything half-bound
             engine = null
             if (isAddressInUse(e)) {
-                throw ProxyUnavailableException(
-                    "PureTV's local video proxy could not start because port $PORT is already in use. " +
-                        "This usually means another PureTV window is open, or a previous one did not fully close. " +
-                        "Close other PureTV windows and reopen this stream.",
-                )
+                // Shown as is on the stream screen, so worded in the UI language.
+                throw ProxyUnavailableException(tr(Str.ProxyPortInUse, "port" to PORT.toString()))
             }
             throw e
         }
@@ -589,8 +921,19 @@ class LocalStreamProxy(
         appendLine("master requests ${totalRequests.get()}, failures ${failures.get()}, rewriter ${rewriterFallbacks.get()}")
         appendLine(
             "variant fetches ${variantFetches.get()}, backup swaps ${variantBackupSwaps.get()}, " +
-                "ad segments stripped ${variantAdSegmentsStripped.get()}, variant failures ${variantFailures.get()}",
+                "ad segments stripped ${variantAdSegmentsStripped.get()}, variant failures ${variantFailures.get()}, " +
+                "prefetch served ${prefetchServed.get()}, refused ${prefetchRefused.get()}",
         )
+        appendLine(
+            if (adBreakCapture.enabled) {
+                val (refreshes, events) = adBreakCapture.snapshot()
+                "ad-break capture on: ${refreshes.size} refreshes, ${events.size} events buffered" +
+                    (captureSaver.lastSaved?.let { ", last saved ${it.name}" } ?: "")
+            } else {
+                "ad-break capture off"
+            },
+        )
+        liveEdgeReadings.forEach { (tag, r) -> appendLine("live edge age ${LiveEdge.seconds(r.ageMs)} (player ${tag.ifEmpty { "-" }}, ${(System.currentTimeMillis() - r.atMs) / 1000} s ago)") }
         lastFailure.get()?.let { appendLine("last failure: ${it.channel} ${it.strategy} ${it.errorMessage.orEmpty()}") }
         lastVariant.get()?.let { appendLine("last variant: ${it.channel} ${it.strategy}, ad marker ${it.containsStitchedAdMarker}") }
         streamFailures.forEach { (channel, failure) -> appendLine("classified: $channel ${failure.kind}") }
@@ -655,7 +998,8 @@ class LocalStreamProxy(
      * carrying the [channel] plus the variant's RESOLUTION/FRAME-RATE (read
      * from the preceding `#EXT-X-STREAM-INF`) so `/variant` can request the
      * same quality from a backup player type, and whether it is the only
-     * rendition VLC was given ([singleRendition]). Comment/tag lines are preserved
+     * rendition VLC was given ([singleRendition]), and the [player] tag (see [forPlayer]).
+     * Comment/tag lines are preserved
      * verbatim — only URI lines change.
      *
      * Twitch's master playlists use absolute URLs exclusively (verified
@@ -664,7 +1008,7 @@ class LocalStreamProxy(
      * that ever changes a stream will fail loudly (VLC can't fetch a
      * relative URL with no base) rather than silently leak ads.
      */
-    private fun rewriteVariantUrls(masterPlaylist: String, channel: String, singleRendition: Boolean): String {
+    private fun rewriteVariantUrls(masterPlaylist: String, channel: String, singleRendition: Boolean, player: String?): String {
         val out = StringBuilder(masterPlaylist.length + 512)
         var pendingResolution = ""
         var pendingFrameRate = ""
@@ -692,6 +1036,7 @@ class LocalStreamProxy(
                     // VLC has no other rendition to switch to, so low latency may
                     // promote prefetch hints (see TwitchPrefetch).
                     if (singleRendition) out.append("&single=1")
+                    if (player != null) out.append("&$PLAYER_PARAM=").append(player)
                     out.append('\n')
                     pendingResolution = ""
                     pendingFrameRate = ""
@@ -757,7 +1102,9 @@ class LocalStreamProxy(
                 "variant_ad_segments_stripped": ${variantAdSegmentsStripped.get()},
                 "variant_sequence_normalizations": ${variantSequenceNormalizations.get()},
                 "variant_timeline_segments_trimmed": ${variantTimelineSegmentsTrimmed.get()},
-                "variant_failures": ${variantFailures.get()}
+                "variant_failures": ${variantFailures.get()},
+                "prefetch_served": ${prefetchServed.get()},
+                "prefetch_refused": ${prefetchRefused.get()}
             },
             "last_master_success": ${snap(success)},
             "last_master_failure": ${snap(failure)},
@@ -767,8 +1114,9 @@ class LocalStreamProxy(
                 "variant_sequence_normalizations > 0 means backup/primary HLS session timelines were mapped onto one continuous VLC timeline; this prevents ad-transition freezes.",
                 "variant_timeline_segments_trimmed > 0 means overlapping backup segments were removed to keep the served timeline monotonic.",
                 "variant_ad_segments_stripped > 0 means every backup player type was also showing the ad, so ad segments were removed and HLS sequence metadata was repaired.",
+                "prefetch_refused > 0 means a low-latency prefetch hint turned out to be an ad segment (or was never confirmed) and the player skipped it instead of playing it.",
                 "variant_fetches grows at roughly 1/sec per active stream once VLC settles, since live variants refresh every 2s.",
-                "the primary stream is resolved with playerType='popout', which is targeted with far fewer ads than the default 'site' web player — many streams never trigger a swap at all."
+                "the primary stream is resolved with playerType='${StreamResolver.PRIMARY_PLAYER_TYPE}', which Twitch targets with far fewer ads than the default 'site' web player, so many streams never trigger a swap at all."
             ]
         }
         """.trimIndent()

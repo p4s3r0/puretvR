@@ -272,6 +272,18 @@ class TwitchApiClient(
         return resp.data.any { it.broadcaster_id == broadcasterId }
     }
 
+    /**
+     * GET /channels/followers for one user in one channel: the follow entry, or an empty
+     * list when they do not follow. Helix answers only the channel's broadcaster and its
+     * moderators, with `moderator:read:followers`; anyone else gets a [HelixApiException]
+     * (401 or 403).
+     */
+    suspend fun getChannelFollowers(broadcasterId: String, userId: String): List<ChannelFollower> {
+        val resp: HelixEnvelope<ChannelFollower> =
+            get("/channels/followers", mapOf("broadcaster_id" to broadcasterId, "user_id" to userId))
+        return resp.data
+    }
+
     /** GET /games/top — top live categories. */
     suspend fun getTopGames(first: Int = 20): List<GameInfo> {
         val resp: HelixEnvelope<GameInfo> = get("/games/top", mapOf("first" to first.toString()))
@@ -357,6 +369,47 @@ class TwitchApiClient(
             }.body()
         }
         return resp.data.firstOrNull()?.toDomain()
+    }
+
+    /**
+     * GET /clips for one channel: the most viewed clips made between [startedAt] and
+     * [endedAt] (RFC 3339), or of all time when both are null. Helix sorts by views
+     * itself. Both ends are sent together on purpose: given only `started_at`, Helix
+     * quietly closes the window a week later, so "last 30 days" would be the oldest week.
+     */
+    suspend fun getClips(
+        broadcasterId: String,
+        startedAt: String? = null,
+        endedAt: String? = null,
+        first: Int = 20,
+        after: String? = null,
+    ): HelixClipPage {
+        val resp: HelixPagedEnvelope<HelixClip> = withRateLimitRetry {
+            authedClient().get("${TwitchConfig.API_BASE}/clips") {
+                header("Client-Id", TwitchConfig.CLIENT_ID)
+                tokenProvider()?.let { header("Authorization", "Bearer $it") }
+                parameter("broadcaster_id", broadcasterId)
+                parameter("first", first.coerceIn(1, 100).toString())
+                if (startedAt != null) parameter("started_at", startedAt)
+                if (endedAt != null) parameter("ended_at", endedAt)
+                if (after != null) parameter("after", after)
+            }.body()
+        }
+        return HelixClipPage(resp.data, resp.pagination.cursor?.takeIf { it.isNotBlank() })
+    }
+
+    /** GET /games?id= for up to 100 ids: names for the categories clips only carry ids for. */
+    suspend fun getGamesByIds(ids: List<String>): List<GameInfo> {
+        val wanted = ids.filter { it.isNotBlank() }.distinct().take(100)
+        if (wanted.isEmpty()) return emptyList()
+        val resp: HelixEnvelope<GameInfo> = withRateLimitRetry {
+            authedClient().get("${TwitchConfig.API_BASE}/games") {
+                header("Client-Id", TwitchConfig.CLIENT_ID)
+                tokenProvider()?.let { header("Authorization", "Bearer $it") }
+                wanted.forEach { parameter("id", it) }
+            }.body()
+        }
+        return resp.data
     }
 
     // ---- The signed-in token ----------------------------------------------------
@@ -452,6 +505,26 @@ class TwitchApiClient(
             listOf("from_user_id" to fromUserId, "to_user_id" to toUserId),
             buildJsonObject { put("message", message) },
         )
+
+    /**
+     * GET /users/blocks: the logins [userId] has blocked, all pages (at most [MAX_BLOCKED_PAGES]
+     * of 100). Needs `user:read:blocked_users`; without it Helix answers 401 "Missing scope",
+     * thrown as is so the caller can leave the list as it was.
+     */
+    suspend fun getBlockedLogins(userId: String): List<String> {
+        val logins = LinkedHashSet<String>()
+        var cursor: String? = null
+        var pages = 0
+        do {
+            val page: HelixPagedEnvelope<BlockedUserDto> = get(
+                "/users/blocks",
+                mapOf("broadcaster_id" to userId, "first" to "100", "after" to cursor),
+            )
+            page.data.forEach { if (it.user_login.isNotBlank()) logins += it.user_login.lowercase() }
+            cursor = page.pagination.cursor?.takeIf { it.isNotBlank() && page.data.isNotEmpty() }
+        } while (cursor != null && ++pages < MAX_BLOCKED_PAGES)
+        return logins.toList()
+    }
 
     /** PUT /users/blocks. Scope user:manage:blocked_users. */
     suspend fun blockUser(targetUserId: String) =
@@ -672,6 +745,7 @@ data class HelixVideo(
     val type: String = "",
     val duration: String = "",
     @SerialName("muted_segments") val mutedSegments: List<HelixMutedSegment>? = null,
+    @SerialName("stream_id") val streamId: String? = null,
 )
 
 fun HelixVideo.toDomain(): VideoInfo =
@@ -691,7 +765,29 @@ fun HelixVideo.toDomain(): VideoInfo =
         mutedSegments = (mutedSegments ?: emptyList()).map {
             MutedSegment(durationSeconds = it.duration, offsetSeconds = it.offset)
         },
+        streamId = streamId.orEmpty(),
     )
+
+/** A clip as Helix `/clips` describes it. Helix has no broadcaster login or game name here. */
+@Serializable
+data class HelixClip(
+    val id: String,
+    @SerialName("broadcaster_id") val broadcasterId: String = "",
+    @SerialName("broadcaster_name") val broadcasterName: String = "",
+    @SerialName("creator_name") val creatorName: String = "",
+    @SerialName("video_id") val videoId: String = "",
+    @SerialName("game_id") val gameId: String = "",
+    val title: String = "",
+    @SerialName("view_count") val viewCount: Int = 0,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("thumbnail_url") val thumbnailUrl: String = "",
+    val duration: Double = 0.0,
+    /** Null when the clip's VOD is gone or the offset is not known yet. */
+    @SerialName("vod_offset") val vodOffset: Long? = null,
+)
+
+/** One page of Helix clips; [cursor] is null on the last page. */
+data class HelixClipPage(val clips: List<HelixClip>, val cursor: String?)
 
 /** A page of videos plus the cursor for the next page (null when no more). */
 data class VideoPage(val videos: List<VideoInfo>, val cursor: String?)
@@ -798,3 +894,22 @@ data class ChatSettingsUpdate(
         uniqueChatMode?.let { put("unique_chat_mode", it) }
     }
 }
+
+/** One entry of GET /channels/followers. */
+@Serializable
+data class ChannelFollower(
+    val user_id: String = "",
+    val user_login: String = "",
+    val followed_at: String = "",
+)
+
+/** One entry of GET /users/blocks. */
+@Serializable
+data class BlockedUserDto(
+    val user_id: String = "",
+    val user_login: String = "",
+    val display_name: String = "",
+)
+
+/** Safety stop for [TwitchApiClient.getBlockedLogins]'s pagination (5,000 blocked accounts). */
+private const val MAX_BLOCKED_PAGES = 50

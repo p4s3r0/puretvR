@@ -2,6 +2,7 @@ package com.puretv.twitch.desktop.ui.components
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -25,6 +26,9 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Hd
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.ViewSidebar
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mood
@@ -53,6 +57,7 @@ import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -81,6 +86,8 @@ object ExpressiveIcons {
     val BrowseOutlined: ImageVector = Icons.Outlined.GridView
     val Search: ImageVector = Icons.Filled.Search
     val SearchOutlined: ImageVector = Icons.Outlined.Search
+    val History: ImageVector = Icons.Filled.History
+    val HistoryOutlined: ImageVector = Icons.Outlined.History
     val Settings: ImageVector = Icons.Filled.Settings
     val SettingsOutlined: ImageVector = Icons.Outlined.Settings
     val Account: ImageVector = Icons.Filled.AccountCircle
@@ -89,6 +96,7 @@ object ExpressiveIcons {
     // Shell
     val Menu: ImageVector = Icons.Filled.Menu
     val Back: ImageVector = Icons.AutoMirrored.Filled.ArrowBack
+    val Forward: ImageVector = Icons.AutoMirrored.Filled.ArrowForward
     val Close: ImageVector = Icons.Filled.Close
     val ArrowLeft: ImageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft
     val ArrowRight: ImageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight
@@ -120,6 +128,9 @@ object ExpressiveIcons {
     val Fullscreen: ImageVector = Icons.Filled.Fullscreen
     val FullscreenExit: ImageVector = Icons.Filled.FullscreenExit
     val Chat: ImageVector = Icons.AutoMirrored.Filled.Chat
+    // Chat floating over the video, and docked beside it again.
+    val ChatOverVideo: ImageVector = Icons.Filled.Layers
+    val ChatDock: ImageVector = Icons.Filled.ViewSidebar
     val MiniPlayer: ImageVector = Icons.Filled.PictureInPictureAlt
     val Expand: ImageVector = Icons.Filled.OpenInFull
     val Emote: ImageVector = Icons.Filled.Mood

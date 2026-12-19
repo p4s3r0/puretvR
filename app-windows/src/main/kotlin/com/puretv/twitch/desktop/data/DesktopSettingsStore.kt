@@ -1,6 +1,7 @@
 package com.puretv.twitch.desktop.data
 
 import com.puretv.twitch.core.audio.AudioLevelling
+import com.puretv.twitch.desktop.ui.chat.ChatLayout
 import com.puretv.twitch.desktop.platform.AppDirs
 import com.puretv.twitch.desktop.platform.HostOs
 import com.puretv.twitch.core.api.DeviceAuth
@@ -10,6 +11,7 @@ import com.puretv.twitch.core.model.AppSettings
 import com.puretv.twitch.core.model.CategorySort
 import com.puretv.twitch.core.model.PlaybackBackend
 import com.puretv.twitch.core.model.UpscalingMode
+import com.puretv.twitch.core.vod.VodSpeed
 import com.puretv.twitch.desktop.auth.CURRENT_AUTH_SCHEMA
 import com.puretv.twitch.desktop.auth.needsAuthReset
 import io.ktor.client.HttpClient
@@ -208,12 +210,41 @@ class DesktopSettingsStore(
         // Browse order (1.17.0). Missing from older files, which then load most viewers first.
         val browseSort: String = "viewers",
         // NVIDIA RTX Video. Missing from older files, which then load with Super
-        // Resolution on and HDR off (see AppSettings).
-        val rtxSuperResolution: Boolean = true,
+        // Resolution and HDR off (see AppSettings).
+        val audioBoostPercent: Int = 100,
+        val rtxSuperResolution: Boolean = false,
+        // Which RTX defaults the file was written under. Super Resolution used to default
+        // to on, so a file from before [RTX_DEFAULTS_VERSION] loads with it off once; a
+        // viewer who turns it back on after that keeps it (every save writes the current version).
+        val rtxDefaultsVersion: Int = 0,
         val rtxHdr: Boolean = false,
+        // Local ad-break capture. Missing from older files, which then load with it off.
+        val adBreakCapture: Boolean = false,
         // Per-channel go-live alerts. Missing from older files, which then load with none.
         val notifyChannels: List<String> = emptyList(),
+        val notifyOnlyDrops: Boolean = false,
         val perChannelNoteDismissed: Boolean = false,
+        // The chat panel. Missing from older files, which then load with chat open beside
+        // the video at the default width.
+        val desktopChatWidthDp: Float = ChatLayout.DEFAULT_W,
+        val desktopChatPlacement: String = "side",
+        val desktopLiveOpen: String = "watch",
+        val desktopRailLiveFirst: Boolean = false,
+        val showRoomModes: Boolean = true,
+        val desktopRenderApi: String = "auto",
+        val desktopVideoOutput: String = "auto",
+        val desktopChatWidthHintSeen: Boolean = false,
+        val desktopChatOverlayOpacity: Float = 0.72f,
+        val desktopChatOpen: Boolean = true,
+        // The player's sound. Missing from older files, which then start at half volume, unmuted.
+        val playerVolume: Int = 50,
+        val playerMuted: Boolean = false,
+        // How fast past broadcasts play. Missing from older files, which then load at normal speed.
+        val vodPlaybackSpeed: Float = 1f,
+        // The in-app mini player. Missing from older files, which then load with it on.
+        val miniPlayerOnLeave: Boolean = true,
+        // UI language. Missing from older files, which then follow the system.
+        val language: String = "system",
     )
 
     private fun SettingsDto.toAppSettings() = AppSettings(
@@ -247,10 +278,28 @@ class DesktopSettingsStore(
         audioNormalizer = audioNormalizer,
         audioLevelling = AudioLevelling.parse(audioLevelling),
         browseSort = CategorySort.parse(browseSort),
-        rtxSuperResolution = rtxSuperResolution,
+        audioBoostPercent = com.puretv.twitch.core.audio.AudioBoost.clamp(audioBoostPercent),
+        rtxSuperResolution = rtxSuperResolutionAfterReset(rtxSuperResolution, rtxDefaultsVersion),
         rtxHdr = rtxHdr,
+        adBreakCapture = adBreakCapture,
         notifyChannels = notifyChannels.mapTo(LinkedHashSet()) { it.lowercase() },
+        notifyOnlyDrops = notifyOnlyDrops,
         perChannelNoteDismissed = perChannelNoteDismissed,
+        desktopChatWidthDp = ChatLayout.sanitize(desktopChatWidthDp),
+        desktopChatPlacement = desktopChatPlacement,
+        desktopLiveOpen = desktopLiveOpen,
+        desktopRailLiveFirst = desktopRailLiveFirst,
+        showRoomModes = showRoomModes,
+        desktopRenderApi = desktopRenderApi,
+        desktopVideoOutput = desktopVideoOutput,
+        desktopChatWidthHintSeen = desktopChatWidthHintSeen,
+        desktopChatOverlayOpacity = desktopChatOverlayOpacity.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.72f,
+        desktopChatOpen = desktopChatOpen,
+        playerVolume = playerVolume.coerceIn(0, 100),
+        playerMuted = playerMuted,
+        vodPlaybackSpeed = VodSpeed.coerce(vodPlaybackSpeed),
+        miniPlayerOnLeave = miniPlayerOnLeave,
+        language = language,
         // `accessToken`/`username`/`userId` live in the encrypted token store
         // on desktop, not in plaintext settings — left at AppSettings defaults.
     )
@@ -286,10 +335,29 @@ class DesktopSettingsStore(
         audioNormalizer = audioNormalizer,
         audioLevelling = audioLevelling.key,
         browseSort = browseSort.key,
+        audioBoostPercent = com.puretv.twitch.core.audio.AudioBoost.clamp(audioBoostPercent),
         rtxSuperResolution = rtxSuperResolution,
+        rtxDefaultsVersion = RTX_DEFAULTS_VERSION,
         rtxHdr = rtxHdr,
+        adBreakCapture = adBreakCapture,
         notifyChannels = notifyChannels.sorted(),
+        notifyOnlyDrops = notifyOnlyDrops,
         perChannelNoteDismissed = perChannelNoteDismissed,
+        desktopChatWidthDp = desktopChatWidthDp,
+        desktopChatPlacement = desktopChatPlacement,
+        desktopLiveOpen = desktopLiveOpen,
+        desktopRailLiveFirst = desktopRailLiveFirst,
+        showRoomModes = showRoomModes,
+        desktopRenderApi = desktopRenderApi,
+        desktopVideoOutput = desktopVideoOutput,
+        desktopChatWidthHintSeen = desktopChatWidthHintSeen,
+        desktopChatOverlayOpacity = desktopChatOverlayOpacity,
+        desktopChatOpen = desktopChatOpen,
+        playerVolume = playerVolume,
+        playerMuted = playerMuted,
+        vodPlaybackSpeed = VodSpeed.coerce(vodPlaybackSpeed),
+        miniPlayerOnLeave = miniPlayerOnLeave,
+        language = language,
     )
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) = synchronized(lock) {
@@ -525,3 +593,13 @@ internal fun parseUpscalingMode(raw: String?): UpscalingMode =
 /** Lenient string -> enum: anything unrecognized (or null/legacy-missing) falls back to VLC. */
 internal fun parsePlaybackBackend(raw: String?): PlaybackBackend =
     PlaybackBackend.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: PlaybackBackend.VLC
+
+/**
+ * Bumped when an RTX Video default changes in a way existing installs should get too.
+ * 1: Super Resolution off by default (it looked over-exposed on some SDR displays).
+ */
+internal const val RTX_DEFAULTS_VERSION = 1
+
+/** Super Resolution as saved, switched off once for a file written before [RTX_DEFAULTS_VERSION]. */
+internal fun rtxSuperResolutionAfterReset(saved: Boolean, fileVersion: Int): Boolean =
+    saved && fileVersion >= RTX_DEFAULTS_VERSION

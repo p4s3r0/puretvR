@@ -1,5 +1,8 @@
 package com.puretv.twitch.desktop.ui
 
+import com.puretv.twitch.core.i18n.Str
+import com.puretv.twitch.core.i18n.tr
+import com.puretv.twitch.core.vod.VodSpeed
 import com.puretv.twitch.desktop.platform.ShortcutKey
 import java.awt.event.KeyEvent
 
@@ -22,6 +25,16 @@ enum class ShortcutAction {
 
     // "Even out loud and quiet audio" (the audio normalizer), on or off.
     ToggleAudioNormalizer,
+
+    // Chat over the video, or beside it.
+    ToggleChatPlacement,
+
+    // Esc with the playback menu open: close it first.
+    CloseMenu,
+
+    // Past broadcasts only: < and > step the playback speed.
+    SpeedDown,
+    SpeedUp,
 }
 
 /**
@@ -30,10 +43,11 @@ enum class ShortcutAction {
  * (the video surface is a native window that can take focus from Compose) and asks
  * this table what to do.
  *
- * F fullscreen, T theater, C chat, Space play/pause, Esc leaves fullscreen or theater
+ * F (or F11) fullscreen, T theater, C chat, O chat over the video or beside it, Space play/pause, Esc leaves fullscreen or theater
  * (and closes the shortcuts sheet), F3 upscaling stats (mpv), PageUp/PageDown change
  * channel, Up/Down volume, M mute, A evens out loud and quiet audio, Z sleep timer,
- * I mini player (Esc leaves it too), ? (Shift+/) or F1 this list.
+ * I mini player (Esc leaves it too), ? (Shift+/) or F1 this list. In the VOD player,
+ * < and > (Shift+, and Shift+.) step the playback speed down and up.
  * Hold X compares the upscaler off and is handled separately because it needs the
  * release event too.
  */
@@ -60,9 +74,11 @@ object PlayerShortcuts {
         menuOpen: Boolean = false,
         // The key is being held (auto-repeat). Only volume repeats; toggles fire once.
         isRepeat: Boolean = false,
+        // The VOD player: < and > (Shift+, and Shift+. on most layouts) change the speed.
+        vod: Boolean = false,
     ): ShortcutAction? {
         if (textInputFocused) return null
-        val action = actionForKey(keyCode, keyChar, ctrlOrAlt, immersive, helpOpen) ?: return null
+        val action = actionForKey(keyCode, keyChar, ctrlOrAlt, immersive, helpOpen, menuOpen, vod) ?: return null
         val volume = action == ShortcutAction.VolumeUp || action == ShortcutAction.VolumeDown
         if (volume && menuOpen) return null
         if (isRepeat && !volume) return null
@@ -75,17 +91,24 @@ object PlayerShortcuts {
         ctrlOrAlt: Boolean,
         immersive: Boolean,
         helpOpen: Boolean,
+        menuOpen: Boolean,
+        vod: Boolean,
     ): ShortcutAction? {
         if (ctrlOrAlt) return null
         if (keyChar == '?') return ShortcutAction.ToggleHelp
+        // By the typed character, so it works wherever a layout puts < and >.
+        if (vod && (keyChar == '<' || keyCode == KeyEvent.VK_LESS)) return ShortcutAction.SpeedDown
+        if (vod && (keyChar == '>' || keyCode == KeyEvent.VK_GREATER)) return ShortcutAction.SpeedUp
         return when (keyCode) {
-            KeyEvent.VK_F -> ShortcutAction.ToggleFullscreen
+            // F11 too: the key most people reach for to go fullscreen on Windows.
+            KeyEvent.VK_F, KeyEvent.VK_F11 -> ShortcutAction.ToggleFullscreen
             KeyEvent.VK_T -> ShortcutAction.ToggleTheater
             KeyEvent.VK_C -> ShortcutAction.ToggleChat
             KeyEvent.VK_SPACE -> ShortcutAction.TogglePlayPause
             // Esc only acts when there is something to leave, so a stray Esc elsewhere passes through.
             KeyEvent.VK_ESCAPE -> when {
                 helpOpen -> ShortcutAction.ToggleHelp
+                menuOpen -> ShortcutAction.CloseMenu
                 immersive -> ShortcutAction.ExitImmersive
                 else -> null
             }
@@ -99,6 +122,7 @@ object PlayerShortcuts {
             KeyEvent.VK_A -> ShortcutAction.ToggleAudioNormalizer
             KeyEvent.VK_Z -> ShortcutAction.CycleSleepTimer
             KeyEvent.VK_I -> ShortcutAction.ToggleMini
+            KeyEvent.VK_O -> ShortcutAction.ToggleChatPlacement
             else -> null
         }
     }
@@ -115,32 +139,67 @@ object PlayerShortcuts {
         ShortcutAction.ToggleChat,
         ShortcutAction.ToggleStats,
         ShortcutAction.ToggleHelp,
+        ShortcutAction.ToggleChatPlacement,
         -> false
         else -> true
     }
+
+    /**
+     * The key a player button's tooltip names for [action], taken from the same keys as the
+     * shortcuts sheet (see the test that holds them together); null when it has none.
+     */
+    fun keyFor(action: ShortcutAction): String? = when (action) {
+        ShortcutAction.TogglePlayPause -> "Space"
+        ShortcutAction.ToggleFullscreen -> "F"
+        ShortcutAction.ToggleTheater -> "T"
+        ShortcutAction.ToggleChat -> "C"
+        ShortcutAction.ToggleChatPlacement -> "O"
+        ShortcutAction.ToggleMini -> "I"
+        ShortcutAction.ToggleMute -> "M"
+        ShortcutAction.ToggleAudioNormalizer -> "A"
+        ShortcutAction.ToggleHelp -> "?"
+        ShortcutAction.SpeedDown -> "<"
+        ShortcutAction.SpeedUp -> ">"
+        else -> null
+    }
+
+    /** A player button's tooltip: what it does, and its key when it has one ("Theater mode (T)"). */
+    fun tooltip(label: String, action: ShortcutAction?): String =
+        action?.let(::keyFor)?.let { "$label ($it)" } ?: label
 
     /** The volume after one Up or Down press from [volume] (0 to 100). */
     fun steppedVolume(volume: Int, up: Boolean): Int =
         (volume + if (up) VOLUME_STEP else -VOLUME_STEP).coerceIn(0, 100)
 
+    /** The offered speed one step above or below [speed]; stays put at either end. */
+    fun steppedSpeed(speed: Float, up: Boolean): Float {
+        val options = VodSpeed.OPTIONS
+        val i = options.indexOf(VodSpeed.coerce(speed))
+        return options[(if (up) i + 1 else i - 1).coerceIn(0, options.lastIndex)]
+    }
+
     /** One row of the shortcuts sheet. */
     data class Help(val keys: String, val what: String)
 
-    val help: List<Help> = listOf(
-        Help("Space", "Play or pause"),
-        Help("F", "Fullscreen"),
-        Help("T", "Theater mode"),
-        Help("C", "Show or hide chat"),
-        Help("I", "Mini player"),
-        Help("Esc", "Leave fullscreen, theater or the mini player"),
-        Help("Page Up / Page Down", "Next or previous channel"),
-        Help("Up / Down", "Volume"),
-        Help("M", "Mute"),
-        Help("A", "Even out loud and quiet audio"),
-        Help("Z", "Sleep timer"),
-        Help("Hold X", "Compare with upscaling off (mpv)"),
-        Help("F3", "Upscaling stats (mpv)"),
-        Help("?", "This list"),
+    // Key names stay as printed on the keyboard; only the words around them are
+    // translated. Built on each read so the sheet follows the UI language.
+    val help: List<Help> get() = listOf(
+        Help("Space", tr(Str.KeyPlayPause)),
+        Help(tr(Str.KeyOr, "a" to "F", "b" to "F11"), tr(Str.Fullscreen)),
+        Help("T", tr(Str.TheaterMode)),
+        Help("C", tr(Str.KeyShowHideChat)),
+        Help("O", tr(Str.KeyChatPlacement)),
+        Help("I", tr(Str.MiniPlayer)),
+        Help("Esc", tr(Str.KeyEsc)),
+        Help("Page Up / Page Down", tr(Str.KeyNextPrevChannel)),
+        Help("Up / Down", tr(Str.KeyVolume)),
+        Help("M", tr(Str.Mute)),
+        Help("A", tr(Str.SetEvenAudio)),
+        Help("Z", tr(Str.MenuSleepTimer)),
+        Help("< / >", tr(Str.KeySlowerFaster)),
+        Help(tr(Str.KeyHold, "key" to "X"), tr(Str.KeyCompareUpscaling)),
+        Help("F3", tr(Str.KeyUpscalingStats)),
+        Help("?", tr(Str.KeyThisList)),
     )
 }
 
@@ -241,10 +300,10 @@ object MultiShortcuts {
     }
 
     /** The one-line hint under the grid, from the same table the keys use. */
-    val HINT = "Up / Down volume and M mute (selected channel)   Z sleep timer   ${ShortcutKey.label()} + Left / Right move the selected channel"
+    val HINT: String get() = tr(Str.MultiHint, "mod" to ShortcutKey.label())
 
     /** The hint when the selected tile is a past video. */
-    val VOD_HINT = "Space play or pause   Left / Right skip 5 s (Shift 30 s)   J / L skip 10 s   Up / Down volume   M mute   Z sleep timer   ${ShortcutKey.label()} + Left / Right move"
+    val VOD_HINT: String get() = tr(Str.MultiVodHint, "mod" to ShortcutKey.label())
 }
 
 /** What a keyboard shortcut does in a popped-out stream window. */
@@ -293,7 +352,7 @@ object PopoutShortcuts {
                 KeyEvent.VK_UP -> PopoutShortcutAction.VolumeUp
                 KeyEvent.VK_DOWN -> PopoutShortcutAction.VolumeDown
                 KeyEvent.VK_M -> PopoutShortcutAction.ToggleMute
-                KeyEvent.VK_F -> PopoutShortcutAction.ToggleFullscreen
+                KeyEvent.VK_F, KeyEvent.VK_F11 -> PopoutShortcutAction.ToggleFullscreen
                 KeyEvent.VK_ESCAPE -> if (fullscreen) PopoutShortcutAction.ExitFullscreen else null
                 KeyEvent.VK_D -> PopoutShortcutAction.Dock
                 KeyEvent.VK_SPACE -> if (vod) PopoutShortcutAction.TogglePlayPause else null
@@ -310,10 +369,10 @@ object PopoutShortcuts {
     }
 
     /** The one-line hint in a popped-out window, from the same table the keys use. */
-    val HINT = "Up / Down volume   M mute   F fullscreen   Esc leave fullscreen   D dock back   ${ShortcutKey.label()} + W close"
+    val HINT: String get() = tr(Str.PopoutHint, "mod" to ShortcutKey.label())
 
     /** The hint in the window of a past video. */
-    val VOD_HINT = "Space play or pause   Left / Right skip 5 s (Shift 30 s)   J / L skip 10 s   Up / Down volume   M mute   F fullscreen   D dock back   ${ShortcutKey.label()} + W close"
+    val VOD_HINT: String get() = tr(Str.PopoutVodHint, "mod" to ShortcutKey.label())
 }
 
 /**

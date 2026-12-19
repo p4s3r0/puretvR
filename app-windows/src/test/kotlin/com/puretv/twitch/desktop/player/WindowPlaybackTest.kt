@@ -40,6 +40,7 @@ class ReleasablePlayerTest {
         override val status: StateFlow<PlayerStatus> = MutableStateFlow(PlayerStatus())
         override val isAvailable = true
         override fun play(streamUrl: String, lowLatency: Boolean) { calls += "play" }
+        override fun playAt(streamUrl: String, startMs: Long) { calls += "playAt $startMs" }
         override fun pause() { calls += "pause" }
         override fun resume() { calls += "resume" }
         override fun togglePlayPause() { calls += "toggle" }
@@ -51,6 +52,20 @@ class ReleasablePlayerTest {
         override fun detachFromPanel() { calls += "detach" }
         override fun release() { calls += "release" }
         override fun setUpscaling(mode: UpscalingMode) { calls += "scale" }
+        override fun setSpeed(speed: Float) { calls += "speed $speed" }
+    }
+
+    @Test fun theSpeedReachesTheWrappedPlayer() {
+        val inner = FakePlayer()
+        ReleasablePlayer(inner).setSpeed(1.5f)
+        assertEquals(listOf("speed 1.5"), inner.calls)
+    }
+
+    @Test fun aStartPlaceReachesTheWrappedPlayer() {
+        // Falling back to the interface default here would start a replayed clip at 0 again.
+        val inner = FakePlayer()
+        ReleasablePlayer(inner).playAt("u", 12_050)
+        assertEquals(listOf("playAt 12050"), inner.calls)
     }
 
     @Test fun releaseStopsThenFreesExactlyOnce() {
@@ -73,6 +88,7 @@ class ReleasablePlayerTest {
         player.seekTo(1)
         player.toggleMute()
         player.setUpscaling(UpscalingMode.OFF)
+        player.setSpeed(2f)
         player.detachFromPanel()
         assertEquals(emptyList(), inner.calls)
     }
